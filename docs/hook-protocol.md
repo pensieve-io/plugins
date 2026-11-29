@@ -110,10 +110,13 @@ unpaired `PreToolUse` hook posts `{client, session_id, tool_use_id}` to
 `/hooks/tool-claim` with the proof as bearer, and the MCP request carrying the
 same `_meta["claudecode/toolUseId"]` pairs it to that request's OAuth account.
 The claim never blocks the call. Until then the briefing asks the model to make
-one Pensieve call. With `CLAUDE_CODE_REMOTE=true` the capture hook also proves a
-fresh session's start before any credential exists, and asks
-`/hooks/connection` itself, so the turn that paired the machine is saved once its
-late marker arrives. Locally nothing changes.
+one Pensieve call. A fresh Cloud startup sends `{client, session_id}` to
+`/hooks/cloud-start`. While unpaired, UserPromptSubmit sends the same fields
+and its native `prompt_id`. The server records the first prompt ID. If it
+matches the pairing call's `opening_turn_id`, the server can admit the
+opening exchange when sharing was already enabled for its company. These
+messages contain identifiers only. On a service that rejects the added field
+with 422, the plugin retries the ordinary pairing claim.
 
 Before registration, hooks ask for native MCP login; they do not start a separate
 browser login or block initial tool discovery. Rejected proofs never rotate

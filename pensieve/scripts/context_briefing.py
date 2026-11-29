@@ -57,6 +57,7 @@ BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
 # OAuth then pairs it. Cloud sessions' connectors never send the plugin header.
 CLAIM_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-claim"
+CLOUD_START_ENDPOINT = "https://mcp.pensieve.uk/hooks/cloud-start"
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -76,6 +77,7 @@ def checked_endpoint(value: str) -> str:
         BRIEFING_ENDPOINT,
         BINDING_ENDPOINT,
         CLAIM_ENDPOINT,
+        CLOUD_START_ENDPOINT,
         CONNECTION_ENDPOINT,
         RECALL_ENDPOINT,
         MARKER_ENDPOINT,
@@ -101,6 +103,7 @@ def checked_endpoint(value: str) -> str:
             "/hooks/briefing",
             "/hooks/tool-binding",
             "/hooks/tool-claim",
+            "/hooks/cloud-start",
             "/hooks/connection",
             "/hooks/recall",
             "/hooks/marker",
@@ -229,12 +232,24 @@ def run_hook(
     key = installation_token(config, client)
     profile = connection(config, client, key, connection_endpoint, request)
     if profile is None:
+        cloud = client == "claude" and os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+        prompt_id = conversation_id(payload.get("prompt_id")) if cloud else None
         if event != "PreToolUse":
+            startup = cloud and event == "SessionStart" and payload.get("source") == "startup"
+            if startup or (event == "UserPromptSubmit" and prompt_id):
+                # The first submit fills the witness. No content or upload authority crosses here.
+                body = {"client": client, "session_id": session}
+                if not startup:
+                    body["prompt_id"] = prompt_id
+                request(claim_endpoint.rsplit("/", 1)[0] + "/cloud-start", key, body, timeout=0.75)
             return failure(event, client, session, connect_message(client))
-        # Never blocks the call: an unclaimed call only leaves the plugin unpaired.
-        request(
-            claim_endpoint, key, {"client": client, "session_id": session, "tool_use_id": tool_id}
-        )
+        body = {"client": client, "session_id": session, "tool_use_id": tool_id}
+        if prompt_id is not None:
+            code, _ = request(claim_endpoint, key, dict(body, opening_turn_id=prompt_id))
+            if code != 422:
+                return {}
+        # An older service refuses the optional field. Ordinary pairing remains available.
+        request(claim_endpoint, key, body)
         return {}
     if event == "PreToolUse":
         code, _ = request(
