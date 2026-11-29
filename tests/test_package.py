@@ -130,7 +130,7 @@ def test_host_adapters_use_command_briefing_and_preserve_capture(client, filenam
     if client == "claude":
         assert len(hooks["PreToolUse"]) == 1
         assert hooks["PreToolUse"][0]["matcher"] == (
-            "^mcp__(plugin_pensieve_pensieve|claude_ai_Pensieve|pensieve)__.*$"
+            "^mcp__(plugin_pensieve_pensieve|claude_ai_Pensieve|mcp_pensieve_uk|pensieve)__.*$"
         )
     # Anchors watch the shell tool only, which both hosts name `Bash`.
     assert len(hooks["PostToolUse"]) == 1
