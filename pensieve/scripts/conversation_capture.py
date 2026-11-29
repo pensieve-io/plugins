@@ -76,7 +76,7 @@ HOST_EVENTS = {"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}
 # hook until Pensieve answers. One attempt takes at most this, and half the
 # hook's remaining budget, so its uploads still have time.
 MARKER_TIMEOUT_SECONDS = 1.0
-# Keep a bounded part of Stop available for an overlapping hook or a late native write.
+# Wait briefly for late native bytes and reserve time for normal upload.
 CLAUDE_STOP_WAIT_SECONDS = 0.75
 
 
@@ -1336,9 +1336,7 @@ def run_hook(
             state_root,
             endpoint,
             scan_deadline,
-            lock_wait=max(0, min(CLAUDE_STOP_WAIT_SECONDS, scan_deadline - time.monotonic() - 0.25))
-            if claude_stop
-            else 0,
+            lock_wait=max(0, scan_deadline - time.monotonic() - 0.25) if claude_stop else 0,
             allow_new_file=fresh,
             proof_config=config,
         )

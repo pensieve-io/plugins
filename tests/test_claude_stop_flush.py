@@ -81,6 +81,8 @@ def test_concurrent_session_end_does_not_strand_the_final_reply(tmp_path, monkey
         if not uploading.is_set():
             uploading.set()
             assert stop_entered.wait(2)
+            # SessionEnd can legitimately use its 0.9 second delivery budget.
+            time.sleep(0.83)
         return send(*args)
 
     def watch_lock(path, wait=0):
