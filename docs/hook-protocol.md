@@ -66,7 +66,7 @@ resolves that exact ID from `_meta["claudecode/toolUseId"]`. Missing bindings
 never reuse another conversation's transport. The hook matches the plugin's own
 `mcp__plugin_pensieve_pensieve__*` tools, checking native plugin provenance when
 the host supplies it, the claude.ai connector's `mcp__claude_ai_Pensieve__*`
-tools and a server added by hand as `pensieve` (`mcp__pensieve__*`). A binding is
+or hostname-based `mcp__mcp_pensieve_uk__*` tools and a server added by hand as `pensieve` (`mcp__pensieve__*`). A binding is
 correlation only: the server still authenticates each call's OAuth account. With
 a credential, expected failures deny the call. Codex supplies `_meta.threadId`
 directly and needs no per-tool binding request.

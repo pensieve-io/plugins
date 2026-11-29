@@ -160,9 +160,14 @@ def read_state(path: Path) -> dict:
 
 
 PLUGIN_TOOL_PREFIX = "mcp__plugin_pensieve_pensieve__"
-# The plugin's server, the claude.ai connector and a server added by hand as
-# `pensieve`. Only the plugin's tools are checked against native provenance.
-BOUND_TOOL_PREFIXES = (PLUGIN_TOOL_PREFIX, "mcp__claude_ai_Pensieve__", "mcp__pensieve__")
+# The plugin, the hosted connector (named by display name or hostname), and
+# a server added as `pensieve`. Only the plugin supplies native provenance.
+BOUND_TOOL_PREFIXES = (
+    PLUGIN_TOOL_PREFIX,
+    "mcp__claude_ai_Pensieve__",
+    "mcp__mcp_pensieve_uk__",
+    "mcp__pensieve__",
+)
 
 
 def failure(event: str, client: str, session: str | None, reason: str = "") -> dict:
