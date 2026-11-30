@@ -119,7 +119,7 @@ def abandon_unmarked(db, state: dict) -> None:
 
 
 def attribute_late(db, state: dict, marker: dict, turn_id, client, session, configured) -> None:
-    """Attribute the unmarked turn with the marker Pensieve gave for it after its answer.
+    """Apply an authenticated late marker to a held or unmarked turn.
 
     The marker passes every check a prompt's own marker does, against the
     turn's starting position, so a key changed or removed since the prompt was
@@ -133,8 +133,23 @@ def attribute_late(db, state: dict, marker: dict, turn_id, client, session, conf
     changed since, perhaps while the turn was written. Like sharing off, that
     is not a loss.
     """
-    if state.get("phase") != "unmarked" or state.get("capture_stopped"):
+    phase = state.get("phase")
+    if phase not in {"unmarked", "holding"} or state.get("capture_stopped"):
         return
+    if phase == "holding":
+        # A company selected after the opening prompt must agree with the
+        # single local exposure and the owner who supplied the original marker.
+        scope = state.get("scope")
+        if (
+            not scope
+            or scope[:2] != [marker["user_id"], None]
+            or state.get("contexts_used") != [marker["context_id"]]
+        ):
+            return
+        if marker["capture_generation"] is None:
+            if marker.get("consent") == "declined":
+                drop_held(db, state)
+            return
     if marker["turn_id"] != turn_id:
         # Pensieve answered for another Codex turn: this one is lost all the same.
         abandon_unmarked(db, state)

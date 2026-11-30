@@ -48,6 +48,7 @@ from capture_pause import conversation_command, pause_state
 from capture_protocol import HEADER, MAX_BATCH_BYTES, MAX_BATCH_EVENTS, VERSION, check
 from capture_state import (
     CONTEXT_BOUNDARY_VERSION,
+    HELD_MAX_AGE,
     abandon_unmarked,
     apply_item,
     attribute_late,
@@ -58,7 +59,7 @@ from capture_state import (
     record_context_use,
     scope_revoked,
 )
-from context_receipt import conversation_id, json_object
+from context_receipt import conversation_id, json_object, transcript_tail
 
 UPLOAD_ENDPOINT = "https://mcp.pensieve.uk/hooks/conversations"
 CONFIG_PATH = Path.home() / ".config/pensieve/capture.json"
@@ -75,6 +76,9 @@ HOST_EVENTS = {"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}
 # hook until Pensieve answers. One attempt takes at most this, and half the
 # hook's remaining budget, so its uploads still have time.
 MARKER_TIMEOUT_SECONDS = 1.0
+# Claude can run Stop before its final reply reaches the transcript, then write
+# it while the hook runs: about 0.1 s later on Claude Code 2.1.332.
+CLAUDE_STOP_WAIT_SECONDS = 0.75
 
 
 def connect_state(root: Path, client: str, session: str) -> sqlite3.Connection:
@@ -138,6 +142,24 @@ def save_state(db: sqlite3.Connection, state: dict) -> None:
     db.execute("INSERT OR REPLACE INTO state(id,body) VALUES (1,?)", (encoded(state).decode(),))
 
 
+def codex_injected(payload: dict) -> bool:
+    """A user-role message Codex wrote itself, not one a person typed.
+
+    Codex labels what it adds before a turn (AGENTS.md, the environment, an
+    open page) by source, and typed text as `user.*`. A message with any typed
+    or unlabelled content is a conversation's own history.
+    """
+    metadata = payload.get("internal_chat_message_metadata_passthrough")
+    kinds = metadata.get("content_item_kinds") if isinstance(metadata, dict) else None
+    return (
+        payload.get("type") == "message"
+        and payload.get("role") == "user"
+        and isinstance(kinds, list)
+        and bool(kinds)
+        and all(isinstance(kind, str) and not kind.startswith("user.") for kind in kinds)
+    )
+
+
 def has_prior_history(handle, size: int, client: str, session: str) -> bool:
     """A bounded initial scan must prove there is no inherited company history.
 
@@ -163,35 +185,15 @@ def has_prior_history(handle, size: int, client: str, session: str) -> bool:
             payload = record.get("payload", {})
             if record.get("type") == "compacted":
                 return True
-            if record.get("type") == "response_item" and isinstance(payload, dict):
-                if (
-                    payload.get("type") == "additional_tools"
-                    and payload.get("role") == "developer"
-                    and isinstance(payload.get("tools"), list)
-                ):
-                    # Codex injects tool definitions before the first turn.
-                    # Like its startup instructions, these are not prior work.
-                    continue
-                metadata = payload.get("internal_chat_message_metadata_passthrough") or {}
-                kinds = metadata.get("content_item_kinds", []) if isinstance(metadata, dict) else []
-                if (
-                    payload.get("type") == "message"
-                    and payload.get("role") == "user"
-                    and isinstance(kinds, list)
-                    and kinds
-                    and all(
-                        kind in {"agents_md.instructions", "environments.environment_context"}
-                        for kind in kinds
-                    )
-                ):
-                    # Codex labels startup instructions as user messages. They
-                    # are not prior turns; ordinary user text is still refused.
-                    continue
-                if payload.get("type") != "message" or payload.get("role") not in {
-                    "system",
-                    "developer",
-                }:
-                    return True
+            # Codex's own setup (system and developer items, context it labels
+            # as injected) is not history, though markers in it still are.
+            if (
+                record.get("type") == "response_item"
+                and isinstance(payload, dict)
+                and payload.get("role") not in {"system", "developer"}
+                and not codex_injected(payload)
+            ):
+                return True
         if normalise(record, client, session, adapter):
             return True
     return False
@@ -391,7 +393,7 @@ def scan(
                     record, client, session, state["adapter"], state.get("capture_turn_id")
                 )
                 # An answer before its prompt's marker: the turn waits, unsent,
-                # for Pensieve to give it one (`settle_unmarked`).
+                # for Pensieve to give it one (`settle_marker`).
                 unmarked = (
                     state.get("phase") in {"awaiting_attribution", "unmarked"}
                     and any(item["kind"] not in {"attribution", "user"} for item in items)
@@ -461,6 +463,12 @@ def scan(
             # The caller commits this scan and cursor atomically while holding
             # its write lock. A full spool rolls back the entire scan, so the
             # next invocation rereads those records without losing them.
+
+        # A bounded scan may have stopped before a second company in the
+        # current turn. Confirm its destination only at the next prompt or
+        # after every complete record visible in this file has been scanned.
+        if settle and state["offset"] == os.fstat(handle.fileno()).st_size:
+            settle(at_eof=True)
 
         for cutovers in ("profile_cutovers", "revocation_cutovers"):
             state[cutovers] = [
@@ -711,22 +719,38 @@ def fetch_marker(
     return code in {204, 401, 403, 404}, None
 
 
-def settle_unmarked(db, state, client, session, configured, endpoint, config, deadline) -> None:
-    """Attribute an unmarked turn with the marker it missed, or give it up.
+def settle_marker(db, state, client, session, configured, endpoint, config, deadline) -> None:
+    """Ask Pensieve for the marker a turn is waiting on.
 
-    Asked by each capture hook that finds the turn unmarked (its Stop, then the
-    next prompt or the session's end), and last as the scan reaches the next
-    prompt, which gives the turn up: that prompt's marker belongs to the next
-    turn. Pensieve answering with no marker, or no installation proof to ask
-    with, gives it up at once; without an answer it waits, unsent, for the next hook.
+    A turn whose briefing failed (`unmarked`) asks for the marker it missed. A
+    Claude turn held for its first company asks once it has ended having used
+    exactly one, so a one-prompt chat saves without another prompt. Only
+    Pensieve confirms the destination, member and enabled sharing generation;
+    without an answer the turn waits, unsent, for the conversation's next hook.
     """
-    if state.get("phase") != "unmarked":
+    phase = state.get("phase")
+    if phase not in {"unmarked", "holding"} or state.get("capture_stopped"):
         return
+    held = phase == "holding"
+    if held:
+        at = aware_time(state.get("turn_occurred_at"))
+        if client != "claude" or at is None or datetime.now(timezone.utc) - at > HELD_MAX_AGE:
+            return
+        scope = state.get("scope")
+        if not scope or scope[1] is not None:
+            return
+        # The first or second company may appear only in a child transcript.
+        # Finish observing its calls before asking where the parent may save.
+        if not observe_subagents(db, state, Path(state["path"]), session, deadline):
+            return
+        if len(state.get("contexts_used", [])) != 1:
+            return
     from plugin_connection import installation_proof
 
     token = installation_proof(config, client)
     if token is None:
-        abandon_unmarked(db, state)
+        if not held:
+            abandon_unmarked(db, state)
         return
     remaining = deadline - time.monotonic()
     if remaining <= 0.2:
@@ -739,7 +763,7 @@ def settle_unmarked(db, state, client, session, configured, endpoint, config, de
     marker = marker_from_text(text, client, session) if text else None
     if marker:
         attribute_late(db, state, marker, turn, client, session, configured)
-    elif answered:
+    elif answered and not held:
         abandon_unmarked(db, state)
 
 
@@ -994,8 +1018,9 @@ def capture_session(
 ):
     """Resume one known spool, preserving its original ownership and identities.
 
-    With ``proof_config``, a turn whose briefing failed asks Pensieve for the
-    marker it missed with that config's installation proof (`settle_unmarked`).
+    With ``proof_config``, a turn waiting on a marker (its briefing failed, or
+    it is held for the first company) asks Pensieve for it with that config's
+    installation proof (`settle_marker`).
     """
     source_error = None
     # A second hook must not append unverified parent events between subagent
@@ -1038,9 +1063,19 @@ def capture_session(
         if recover:
             path = state.get("path")
 
-        def settle():
+        def settle(*, at_eof=False):
+            if (
+                at_eof
+                and client == "claude"
+                and state.get("phase") == "holding"
+                and not state.get("turn_closed")
+                and not state.get("adapter", {}).get("claude_end_turn")
+            ):
+                # Another hook can catch a live turn between native writes.
+                # Its current end of file does not prove the turn ended.
+                return
             if proof_config is not None:
-                settle_unmarked(
+                settle_marker(
                     db, state, client, session, configured, endpoint, proof_config, deadline
                 )
 
@@ -1057,7 +1092,6 @@ def capture_session(
                     allow_new_file=allow_new_file,
                     settle=settle,
                 )
-                settle()
             except (OSError, ValueError, sqlite3.DatabaseError) as exc:
                 # Loss of the source must not strand already-durable uploads.
                 # Roll back this scan and flush only the previously committed
@@ -1144,6 +1178,28 @@ def recover_sessions(client, current, configured, state_root, endpoint, deadline
         pass  # Recovery is opportunistic; ordinary hooks retain the durable backlog.
 
 
+def final_reply_written(path: object) -> bool:
+    """Whether the transcript's newest assistant record ended its turn.
+
+    Unknown counts as written: an unreadable tail, or one with no assistant
+    record, leaves nothing to wait for.
+    """
+    tail = transcript_tail(path)
+    for line in reversed(tail[0] if tail else []):
+        record = json_object(line)
+        if record and record.get("type") == "assistant":
+            message = record.get("message")
+            return isinstance(message, dict) and message.get("stop_reason") == "end_turn"
+    return True
+
+
+def await_final_reply(path: object) -> None:
+    """Give Claude a moment to write the final reply its Stop reports."""
+    deadline = time.monotonic() + CLAUDE_STOP_WAIT_SECONDS
+    while not final_reply_written(path) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
 def run_hook(
     payload: dict,
     client: str,
@@ -1198,6 +1254,8 @@ def run_hook(
     # SessionEnd is a best-effort flush with no cross-session recovery.
     # Durability comes from earlier checkpoints.
     ordinary = event != "SessionEnd"
+    if client == "claude" and event == "Stop" and payload.get("last_assistant_message"):
+        await_final_reply(payload.get("transcript_path"))
     source_error = capture_session(
         client,
         session,
@@ -1327,13 +1385,22 @@ def set_conversation_saving(
 
 def not_saved(payload: dict, client: str, session: str, spool: dict, held: bool) -> str | None:
     """Why this conversation is not saved, its own pause aside; None when it is."""
-    from capture_onboarding import sharing_enabled
+    from capture_onboarding import latest_attribution
 
     if held:
         return "saving is paused on this machine"
     if spool.get("stopped"):
         return NOTICES.get(spool.get("blocked_reason"), "Pensieve stopped saving it earlier")
-    if not sharing_enabled(payload.get("transcript_path"), client, session):
+    found = latest_attribution(payload.get("transcript_path"), client, session)
+    marker = found[0] if found is not None else None
+    if (marker is None or marker["context_id"] is None) and spool.get("segments"):
+        # Pensieve named the destination after the transcript's newest marker
+        # (`settle_marker`): the spool, not the transcript, knows it.
+        return None
+    if marker is not None and marker["context_id"] is None:
+        # A member of several contexts: its turns are held until it uses one.
+        return AWAITING_COMPANY
+    if marker is None or marker["capture_generation"] is None:
         return "transcript sharing is not on for it"
     return None
 
@@ -1371,7 +1438,13 @@ def conversation_status(
     queued = sum(s["queued_events"] for s in segments)
     failures = (status["health"] or {}).get("consecutive_failures")
     paused = status.get("conversation_paused")
-    lines = {"Saving": "paused for this conversation" if paused else "off" if unsaved else "on"}
+    if paused:
+        saving = "paused for this conversation"
+    elif unsaved == AWAITING_COMPANY:
+        saving = "not yet"
+    else:
+        saving = "off" if unsaved else "on"
+    lines = {"Saving": saving}
     if unsaved:
         lines["Reason"] = unsaved
     if paused:
@@ -1383,6 +1456,10 @@ def conversation_status(
         lines["Last saved"] = newest_save.strftime("%Y-%m-%d %H:%M UTC")
     if queued:
         lines["Queued"] = f"{queued} {'entry' if queued == 1 else 'entries'}"
+    if status.get("held_turns"):
+        count = status["held_turns"]
+        noun = "turn" if count == 1 else "turns"
+        lines["Held"] = f"{count} {noun}, kept on this machine until they can be saved"
     if status.get("unsaved_turns"):
         turns = unsaved_turns_text(status["unsaved_turns"])
         lines["Not saved"] = f"{turns}, as Pensieve could not be reached in time"
@@ -1453,6 +1530,8 @@ NOTICES = {
     "turns cannot be proven to belong to one company; a new conversation saves again",
     "unproven_history": "the plugin could not verify this conversation's starting history, "
     "so saving stopped; use a new conversation",
+    "multiple_contexts": "it used a second company, so saving stopped to keep the two apart; "
+    "anything saved before that stays saved, and a new conversation saves again",
     "conversation_stopped": "Pensieve stopped saving it, for example after a second company "
     "or an account change; a new conversation saves again",
     "service_hold": "this context's Pensieve service is paused; queued turns are kept and "
@@ -1466,6 +1545,10 @@ NOTICES = {
     "automatically",
     "paused": "saving is paused on this machine; `pensieve resume` turns it back on",
 }
+AWAITING_COMPANY = (
+    "it has not used a company yet; once it does, it saves from its first turn if that "
+    "company has transcript sharing on"
+)
 FAILING_UPLOADS = 3
 # Delivery statuses where the service answered for this context, each with its own notice.
 REFUSED_STATUSES = {"service_hold", "capture_disabled", "forbidden"}

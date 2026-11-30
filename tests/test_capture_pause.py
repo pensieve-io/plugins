@@ -362,7 +362,7 @@ def test_a_second_company_while_paused_still_stops_saving(tmp_path, monkeypatch)
     command("pause", "codex", path, cfg, root)
     append(path, user("Elsewhere"), hook_record(context=501), assistant("Elsewhere answer"))
     answer = command("resume", "codex", path, cfg, root)
-    assert "still not saved: Pensieve stopped saving it earlier" in answer["reason"]
+    assert "still not saved: it used a second company" in answer["reason"]
     turn(path, "After", "codex")
     run()
     assert [e["content"] for e in events(calls)] == ["Before", "Before answer"]
@@ -457,6 +457,27 @@ def test_status_says_why_a_conversation_is_not_saved(tmp_path, monkeypatch):
     assert lines["Saving"] == "paused for this conversation"
     assert lines["Reason"] == "saving is paused on this machine"
     flag.unlink()
+
+
+def test_status_says_a_conversation_waits_for_its_first_company(tmp_path, monkeypatch):
+    path, cfg, root, calls, run = setup(tmp_path, monkeypatch)
+    append(path, user(), hook_record(context=None, generation=None), assistant())
+    run()
+    assert calls == []
+    assert status_lines("codex", path, cfg, root) == {
+        "Saving": "not yet",
+        "Reason": capture.AWAITING_COMPANY,
+        "Held": "1 turn, kept on this machine until they can be saved",
+    }
+
+
+def test_status_says_a_second_company_stopped_saving(tmp_path, monkeypatch):
+    path, cfg, root, _calls, run = setup(tmp_path, monkeypatch)
+    turn(path, "Open", "codex")
+    append(path, user("Elsewhere"), hook_record(context=501), assistant("Elsewhere answer"))
+    run()
+    lines = status_lines("codex", path, cfg, root)
+    assert (lines["Saving"], lines["Reason"]) == ("off", capture.NOTICES["multiple_contexts"])
 
 
 def test_status_reports_queued_work_and_failing_uploads(tmp_path, monkeypatch):

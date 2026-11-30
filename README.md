@@ -188,7 +188,8 @@ as you type them. The plugin's hook answers them itself, so no agent runs and
 the reply you read confirms what was done.
 
 `/pensieve:status` or `$pensieve:status` says whether this conversation is
-being saved, to which context, when it last saved and, if it is not, why. Once
+being saved, to which context, when it last saved and, if it is not, why. A
+member of several contexts sees `not yet` until the conversation uses one. Once
 something is saved it also gives the link to the saved transcript.
 
 A pause covers this conversation only and looks forward only. Turns before it
