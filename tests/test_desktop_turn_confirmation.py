@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from test_capture_pause import status_lines
 from test_conversation_capture import (
     OTHER_OWNER,
     SESSION,
@@ -48,7 +49,7 @@ def only_turn(path, *, days_ago=0, contexts=(497,), finished=True):
 def test_a_one_turn_chat_can_confirm_its_first_company_without_another_prompt(
     tmp_path, monkeypatch, unanswered_first
 ):
-    path, _cfg, _state, calls, run = setup(tmp_path, monkeypatch, CLIENT)
+    path, cfg, state, calls, run = setup(tmp_path, monkeypatch, CLIENT)
     proof(tmp_path, CLIENT)
     asked = answering(
         monkeypatch, *([NO_ANSWER] if unanswered_first else []), given(marker(CLIENT))
@@ -65,6 +66,9 @@ def test_a_one_turn_chat_can_confirm_its_first_company_without_another_prompt(
     assert len({e["event_id"] for e in saved}) == 3
     assert saved[-1]["capture"]["parent"]["event_id"] == saved[-2]["event_id"]
     assert [request["session"] for request in asked] == [SESSION] * (1 + unanswered_first)
+    # Only the late answer names the company; status reads it from the spool.
+    lines = status_lines(CLIENT, path, cfg, state)
+    assert (lines["Saving"], lines["Context"]) == ("on", "497")
 
 
 @pytest.mark.parametrize(
@@ -169,3 +173,27 @@ def test_held_turn_waits_for_the_subagents_last_complete_record(
     run()
     assert len(asked) == (1 if second_company == 497 else 0)
     assert contents(calls) == (["First question", "Only reply"] if second_company == 497 else [])
+
+
+@pytest.mark.parametrize("written_late", [False, True])
+def test_stop_reads_the_final_reply_claude_writes_while_the_hook_runs(
+    tmp_path, monkeypatch, written_late
+):
+    import conversation_capture as capture
+
+    path, cfg, state, calls, _run = setup(tmp_path, monkeypatch, CLIENT)
+    append(path, user("Question", CLIENT), hook_record(CLIENT), assistant("Looking", CLIENT))
+    waits = []
+
+    def write_reply(seconds):
+        waits.append(seconds)
+        append(path, final_answer("Answer"))
+
+    if written_late:
+        monkeypatch.setattr(capture.time, "sleep", write_reply)
+    else:
+        append(path, final_answer("Answer"))
+    payload = {"session_id": SESSION, "hook_event_name": "Stop", "transcript_path": str(path)}
+    capture.run_hook({**payload, "last_assistant_message": "Answer"}, CLIENT, cfg, state)
+    assert contents(calls) == ["Question", "Looking", "Answer"]
+    assert len(waits) == written_late

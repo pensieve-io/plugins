@@ -59,7 +59,7 @@ from capture_state import (
     record_context_use,
     scope_revoked,
 )
-from context_receipt import conversation_id, json_object
+from context_receipt import conversation_id, json_object, transcript_tail
 
 UPLOAD_ENDPOINT = "https://mcp.pensieve.uk/hooks/conversations"
 CONFIG_PATH = Path.home() / ".config/pensieve/capture.json"
@@ -76,6 +76,9 @@ HOST_EVENTS = {"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}
 # hook until Pensieve answers. One attempt takes at most this, and half the
 # hook's remaining budget, so its uploads still have time.
 MARKER_TIMEOUT_SECONDS = 1.0
+# Claude can run Stop before its final reply reaches the transcript, then write
+# it while the hook runs: about 0.1 s later on Claude Code 2.1.332.
+CLAUDE_STOP_WAIT_SECONDS = 0.75
 
 
 def connect_state(root: Path, client: str, session: str) -> sqlite3.Connection:
@@ -1175,6 +1178,28 @@ def recover_sessions(client, current, configured, state_root, endpoint, deadline
         pass  # Recovery is opportunistic; ordinary hooks retain the durable backlog.
 
 
+def final_reply_written(path: object) -> bool:
+    """Whether the transcript's newest assistant record ended its turn.
+
+    Unknown counts as written: an unreadable tail, or one with no assistant
+    record, leaves nothing to wait for.
+    """
+    tail = transcript_tail(path)
+    for line in reversed(tail[0] if tail else []):
+        record = json_object(line)
+        if record and record.get("type") == "assistant":
+            message = record.get("message")
+            return isinstance(message, dict) and message.get("stop_reason") == "end_turn"
+    return True
+
+
+def await_final_reply(path: object) -> None:
+    """Give Claude a moment to write the final reply its Stop reports."""
+    deadline = time.monotonic() + CLAUDE_STOP_WAIT_SECONDS
+    while not final_reply_written(path) and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
 def run_hook(
     payload: dict,
     client: str,
@@ -1229,6 +1254,8 @@ def run_hook(
     # SessionEnd is a best-effort flush with no cross-session recovery.
     # Durability comes from earlier checkpoints.
     ordinary = event != "SessionEnd"
+    if client == "claude" and event == "Stop" and payload.get("last_assistant_message"):
+        await_final_reply(payload.get("transcript_path"))
     source_error = capture_session(
         client,
         session,
@@ -1365,10 +1392,15 @@ def not_saved(payload: dict, client: str, session: str, spool: dict, held: bool)
     if spool.get("stopped"):
         return NOTICES.get(spool.get("blocked_reason"), "Pensieve stopped saving it earlier")
     found = latest_attribution(payload.get("transcript_path"), client, session)
-    if found is not None and found[0]["context_id"] is None:
+    marker = found[0] if found is not None else None
+    if (marker is None or marker["context_id"] is None) and spool.get("segments"):
+        # Pensieve named the destination after the transcript's newest marker
+        # (`settle_marker`): the spool, not the transcript, knows it.
+        return None
+    if marker is not None and marker["context_id"] is None:
         # A member of several contexts: its turns are held until it uses one.
         return AWAITING_COMPANY
-    if found is None or found[0]["capture_generation"] is None:
+    if marker is None or marker["capture_generation"] is None:
         return "transcript sharing is not on for it"
     return None
 

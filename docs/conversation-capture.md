@@ -290,10 +290,14 @@ the conversation in one segment. An invoked skill (`<command-message>`) also
 lacks provenance but still opens its turn. A background task's completion
 notice (`origin.kind` of `task-notification`) is written as a user record
 nobody typed: it opens its turn, so the reply needs its own receipt, and its
-text is never captured. Native terminal records can be written **after** Stop;
-their marker uploads at a later checkpoint (including bounded recovery from another chat), while visible
-content still uploads at Stop. There is no polling process to eliminate that
-delay.
+text is never captured. Claude can run Stop before its final reply reaches the
+transcript and write it while the hook runs (about 0.1 s later in interactive
+sessions on Claude Code 2.1.332; in `-p` mode it was already written). When
+Stop reports a final message, the capture hook waits up to 0.75 s for the
+newest assistant record to end its turn, then reads as usual. The hook stays
+synchronous: an asynchronous Stop hook never ran in `-p` mode. Native terminal
+records written later still upload at a later checkpoint (including bounded
+recovery from another chat).
 
 SessionStart establishes a baseline, prompt/Stop checkpoints work, and
 SessionEnd attempts a short best-effort flush. Immutable events and exact-byte
