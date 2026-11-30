@@ -181,9 +181,11 @@ Held turns are discarded, never saved, when:
 A turn with no marker of its own is still never held or backfilled; one that
 Pensieve later gave the marker its briefing missed has one. Nothing
 leaves the machine before a destination and an enabled consent generation
-exist, and the server checks both again on upload. Held turns upload at the
-first prompt after the conversation names its company, so a conversation that
-ends in the turn that first used the company saves nothing.
+exist, and the server checks both again on upload. When a completed Claude
+turn has used exactly one company, the hook can ask the server to confirm that
+company and sharing for the conversation immediately. A later hook can retry
+an outstanding confirmation within seven days, using the same ownership and
+credential checks. This lets a one-prompt chat save without a follow-up.
 
 ### One context per conversation
 
@@ -285,10 +287,10 @@ the conversation in one segment. An invoked skill (`<command-message>`) also
 lacks provenance but still opens its turn. A background task's completion
 notice (`origin.kind` of `task-notification`) is written as a user record
 nobody typed: it opens its turn, so the reply needs its own receipt, and its
-text is never captured. Native terminal records can be written **after** Stop;
-their marker uploads at a later checkpoint (including bounded recovery from another chat), while visible
-content still uploads at Stop. There is no polling process to eliminate that
-delay.
+text is never captured. Claude can report Stop before writing its final reply.
+The asynchronous capture hook briefly watches the known file for an append,
+then reads it through the usual checkpoint. Later hooks can recover records
+written after that window, including the native completion record.
 
 SessionStart establishes a baseline, prompt/Stop checkpoints work, and
 SessionEnd attempts a short best-effort flush. Immutable events and exact-byte

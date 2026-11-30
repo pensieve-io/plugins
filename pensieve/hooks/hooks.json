@@ -56,7 +56,8 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/conversation_capture.py\" --client claude",
-            "timeout": 3
+            "timeout": 3,
+            "async": true
           }
         ]
       }
