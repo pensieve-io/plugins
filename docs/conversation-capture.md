@@ -181,11 +181,11 @@ Held turns are discarded, never saved, when:
 A turn with no marker of its own is still never held or backfilled; one that
 Pensieve later gave the marker its briefing missed has one. Nothing
 leaves the machine before a destination and an enabled consent generation
-exist, and the server checks both again on upload. When a completed Claude
-turn has used exactly one company, the hook can ask the server to confirm that
-company and sharing for the conversation immediately. A later hook can retry
-an outstanding confirmation within seven days, using the same ownership and
-credential checks. This lets a one-prompt chat save without a follow-up.
+exist, and the server checks both again on upload. When a Claude turn ends
+having used exactly one company (its subagents included), the capture hook asks
+`/hooks/marker` for that destination at once, so a one-prompt chat saves without
+a follow-up. If Pensieve cannot be reached, the conversation's next hook asks
+again. Codex's held turns still upload at the next prompt.
 
 ### One context per conversation
 
@@ -269,7 +269,10 @@ stops the new conversation's capture. Claude can fork without SessionStart or a
 transcript file; a missing file at UserPromptSubmit therefore proves nothing.
 Only a fresh SessionStart can establish a new spool. A bounded initial scan
 refuses pre-existing visible history, even when copied records name a different
-session. Resumes continue only from already tracked spools. A fresh chat is the
+session. Codex's own setup before the first turn is not history: system and
+developer items, and user-role context it labels as injected by source (AGENTS.md,
+the environment, an open page). Content labelled as typed (`user.*`) or not
+labelled at all is. Resumes continue only from already tracked spools. A fresh chat is the
 way to start saving again; skipping old transcript bytes is insufficient.
 
 Stored predecessor references remain readable within the same author, client,
@@ -287,10 +290,10 @@ the conversation in one segment. An invoked skill (`<command-message>`) also
 lacks provenance but still opens its turn. A background task's completion
 notice (`origin.kind` of `task-notification`) is written as a user record
 nobody typed: it opens its turn, so the reply needs its own receipt, and its
-text is never captured. Claude can report Stop before writing its final reply.
-The asynchronous capture hook briefly watches the known file for an append,
-then reads it through the usual checkpoint. Later hooks can recover records
-written after that window, including the native completion record.
+text is never captured. Native terminal records can be written **after** Stop;
+their marker uploads at a later checkpoint (including bounded recovery from another chat), while visible
+content still uploads at Stop. There is no polling process to eliminate that
+delay.
 
 SessionStart establishes a baseline, prompt/Stop checkpoints work, and
 SessionEnd attempts a short best-effort flush. Immutable events and exact-byte
@@ -476,10 +479,11 @@ saved anyway (sharing off, stopped earlier, or paused on the machine), so
 `/pensieve:status` or `$pensieve:status` is a third command (skill
 `pensieve/skills/status`), recognised and answered the same way, that changes
 nothing. Its reply is a title, `Pensieve transcript status`, then one `Name: value` line
-per fact: `Saving` (`on`, `off` or
+per fact: `Saving` (`on`, `off`, `not yet` or
 `paused for this conversation`), then only those that apply: `Reason` (paused
-on this machine, stopped earlier, sharing off, or the service holding or
-refusing uploads), `Resume`, `Context` (`Name - id`, or the id alone until a
+on this machine, no company used yet, a second company, stopped earlier, sharing
+off, or the service holding or refusing uploads), `Held` (turns kept on the
+machine until they can be saved, such as before the first company), `Resume`, `Context` (`Name - id`, or the id alone until a
 briefing has delivered the name; see [hook-protocol.md](hook-protocol.md)), `Last saved`, `Queued`, `Not saved`
 (turns given up because Pensieve could not be reached in time), `Uploads` (a
 run of failed uploads) and `Transcript`, the conversation's link in Pensieve,

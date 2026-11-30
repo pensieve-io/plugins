@@ -1,4 +1,4 @@
-"""Codex Desktop can report its open page before the capture hook starts."""
+"""Codex Desktop reports its open page before the capture hook starts."""
 
 import conversation_capture as capture
 import pytest
@@ -9,6 +9,7 @@ EMPTY_PAGE = {
     "type": "input_text",
     "text": '<external_codex_apps_open_page>{"page_id":null}</external_codex_apps_open_page>',
 }
+SELECTED_PAGE = {**EMPTY_PAGE, "text": EMPTY_PAGE["text"].replace("null", '"page-1"')}
 
 
 def page_record(kinds, content):
@@ -23,25 +24,37 @@ def page_record(kinds, content):
     }
 
 
+DESKTOP_PROMPT = {
+    "type": "event_msg",
+    "payload": {
+        "type": "item_completed",
+        "thread_id": SESSION,
+        "turn_id": "desktop-turn",
+        "item": {"type": "UserMessage", "content": [{"type": "text", "text": "First question"}]},
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param([EMPTY_PAGE], id="no-page"),
+        pytest.param([SELECTED_PAGE], id="selected-page"),
+        pytest.param([EMPTY_PAGE, SELECTED_PAGE], id="several-items"),
+        pytest.param([{"type": "input_text", "text": "unknown"}], id="unrecognised-text"),
+    ],
+)
 @pytest.mark.parametrize("before_start", [True, False])
-def test_empty_page_permits_first_desktop_turn(tmp_path, monkeypatch, before_start):
-    record = page_record([PAGE_KIND], [EMPTY_PAGE])
+def test_injected_page_context_permits_first_desktop_turn(
+    tmp_path, monkeypatch, content, before_start
+):
+    # Codex's label, not the page text, says who wrote it. A page opened later
+    # never stopped saving either.
+    record = page_record([PAGE_KIND], content)
     path, _, _, calls, run = setup(tmp_path, monkeypatch, prior=[record] if before_start else [])
     if not before_start:
         append(path, record)
-    prompt = {
-        "type": "event_msg",
-        "payload": {
-            "type": "item_completed",
-            "thread_id": SESSION,
-            "turn_id": "desktop-turn",
-            "item": {
-                "type": "UserMessage",
-                "content": [{"type": "text", "text": "First question"}],
-            },
-        },
-    }
-    append(path, prompt, hook_record(turn="desktop-turn"), assistant("First answer"))
+    append(path, DESKTOP_PROMPT, hook_record(turn="desktop-turn"), assistant("First answer"))
     run("Stop")
     assert [(event["kind"], event["content"]) for event in events(calls)] == [
         ("user", "First question"),
@@ -52,26 +65,13 @@ def test_empty_page_permits_first_desktop_turn(tmp_path, monkeypatch, before_sta
 @pytest.mark.parametrize(
     "prior",
     [
-        pytest.param([page_record(["user.text"], [EMPTY_PAGE])], id="user-quoted-empty-page"),
-        pytest.param(
-            [
-                page_record(
-                    [PAGE_KIND],
-                    [{**EMPTY_PAGE, "text": EMPTY_PAGE["text"].replace("null", '"page-1"')}],
-                )
-            ],
-            id="selected-page",
-        ),
-        pytest.param(
-            [page_record([PAGE_KIND], [{"type": "input_text", "text": "unknown"}])],
-            id="malformed-payload",
-        ),
-        pytest.param([page_record([PAGE_KIND, "user.text"], [EMPTY_PAGE])], id="mixed-metadata"),
-        pytest.param([page_record([PAGE_KIND], [EMPTY_PAGE, EMPTY_PAGE])], id="extra-content"),
+        pytest.param([page_record(["user.text"], [EMPTY_PAGE])], id="typed-text"),
+        pytest.param([page_record([PAGE_KIND, "user.text"], [EMPTY_PAGE])], id="partly-typed"),
+        pytest.param([page_record([], [EMPTY_PAGE])], id="unlabelled"),
         pytest.param([page_record([PAGE_KIND], [EMPTY_PAGE]), user("Prior work")], id="prior-turn"),
     ],
 )
-def test_page_metadata_cannot_hide_prior_context(tmp_path, monkeypatch, prior):
+def test_typed_or_unlabelled_content_before_start_is_prior_history(tmp_path, monkeypatch, prior):
     path, _, state, calls, run = setup(tmp_path, monkeypatch, prior=prior)
     append(path, user(), hook_record(), assistant())
     run("Stop")

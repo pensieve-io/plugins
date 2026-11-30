@@ -3114,7 +3114,6 @@ def test_codex_startup_tool_definitions_do_not_stop_capture(tmp_path, monkeypatc
     [
         {"type": "additional_tools", "role": "user", "tools": []},
         {"type": "additional_tools", "role": "assistant", "tools": []},
-        {"type": "additional_tools", "role": "developer", "tools": "unknown history"},
     ],
 )
 def test_unrecognised_startup_records_stay_blocked_with_original_reason(

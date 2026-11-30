@@ -5,7 +5,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from test_conversation_capture import (
-    GENERATION,
     OTHER_OWNER,
     SESSION,
     append,
@@ -18,7 +17,6 @@ from test_conversation_capture import (
     marker,
     pending,
     pensieve_call,
-    run_other_session,
     setup,
     subagent_call,
     subagent_transcript,
@@ -46,25 +44,27 @@ def only_turn(path, *, days_ago=0, contexts=(497,), finished=True):
     append(path, *(at(record, stamp) for record in records))
 
 
-@pytest.mark.parametrize("retry_elsewhere", [False, True])
+@pytest.mark.parametrize("unanswered_first", [False, True])
 def test_a_one_turn_chat_can_confirm_its_first_company_without_another_prompt(
-    tmp_path, monkeypatch, retry_elsewhere
+    tmp_path, monkeypatch, unanswered_first
 ):
-    path, cfg, state, calls, run = setup(tmp_path, monkeypatch, CLIENT)
+    path, _cfg, _state, calls, run = setup(tmp_path, monkeypatch, CLIENT)
     proof(tmp_path, CLIENT)
-    asked = answering(monkeypatch, *([NO_ANSWER] if retry_elsewhere else []), given(marker(CLIENT)))
+    asked = answering(
+        monkeypatch, *([NO_ANSWER] if unanswered_first else []), given(marker(CLIENT))
+    )
     only_turn(path)
     run()
-    if retry_elsewhere:
+    if unanswered_first:
+        # Unreachable at Stop: the conversation's next hook (here SessionEnd) asks again.
         assert calls == []
-        run_other_session(path, cfg, state, CLIENT)
-    run()
+    run("SessionEnd")
     saved = events(calls)
     assert [e["kind"] for e in saved] == ["user", "tool_call", "assistant"]
     assert saved[0]["content"] == "First question" and saved[-1]["content"] == "Only reply"
     assert len({e["event_id"] for e in saved}) == 3
     assert saved[-1]["capture"]["parent"]["event_id"] == saved[-2]["event_id"]
-    assert [request["session"] for request in asked] == [SESSION] * (1 + retry_elsewhere)
+    assert [request["session"] for request in asked] == [SESSION] * (1 + unanswered_first)
 
 
 @pytest.mark.parametrize(
@@ -98,44 +98,6 @@ def test_unselected_mixed_or_expired_held_turns_never_request_confirmation(
     assert calls == [] and asked == []
 
 
-@pytest.mark.parametrize(
-    "retry_marker,kept",
-    [
-        (marker(CLIENT), True),
-        (marker(CLIENT, owner=OTHER_OWNER), False),
-        (marker(CLIENT, generation=None), False),
-        (marker(CLIENT, generation="317e0b53-8178-4a3c-8d40-a07414144741"), False),
-    ],
-)
-def test_other_chat_can_retry_a_missed_followup_under_its_original_sharing_generation(
-    tmp_path, monkeypatch, retry_marker, kept
-):
-    path, cfg, state, calls, run = setup(tmp_path, monkeypatch, CLIENT)
-    proof(tmp_path, CLIENT)
-    asked = answering(monkeypatch, NO_ANSWER, given(retry_marker))
-    now = datetime.now(timezone.utc).isoformat()
-    append(
-        path,
-        *(
-            at(record, now)
-            for record in [
-                user("First", CLIENT),
-                hook_record(CLIENT, generation=GENERATION),
-                assistant("First reply", CLIENT),
-                user("Follow-up", CLIENT),
-                final_answer("Second reply"),
-            ]
-        ),
-    )
-    run()
-    assert contents(calls) == ["First", "First reply"]
-    run_other_session(path, cfg, state, CLIENT)
-    assert contents(calls) == ["First", "First reply"] + (
-        ["Follow-up", "Second reply"] if kept else []
-    )
-    assert [q["session"] for q in asked] == [SESSION, SESSION]
-
-
 def test_a_partly_scanned_turn_cannot_confirm_before_its_second_company(tmp_path, monkeypatch):
     import conversation_capture as capture
 
@@ -153,11 +115,11 @@ def test_a_partly_scanned_turn_cannot_confirm_before_its_second_company(tmp_path
 
 
 def test_an_unfinished_opening_turn_does_not_confirm_between_tool_calls(tmp_path, monkeypatch):
-    path, cfg, state, calls, run = setup(tmp_path, monkeypatch, CLIENT)
+    path, _cfg, _state, calls, run = setup(tmp_path, monkeypatch, CLIENT)
     proof(tmp_path, CLIENT)
     asked = answering(monkeypatch, given(marker(CLIENT)))
     only_turn(path, finished=False)
-    run_other_session(path, cfg, state, CLIENT)
+    run()
     assert not asked and not calls
     append(path, pensieve_call(CLIENT, "other", 529), final_answer("Done"))
     run()
