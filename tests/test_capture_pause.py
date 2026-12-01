@@ -416,8 +416,49 @@ def status_lines(client, path, cfg, root):
     answer = command("status", client, path, cfg, root)
     assert answer["decision"] == "block"
     title, rule, *lines = answer["reason"].split("\n")
-    assert title == "Pensieve transcript status" and rule == "─" * len(title)
-    return dict(line.split(": ", 1) for line in lines)
+    assert title == "Pensieve status" and rule == "─" * len(title)
+    lines = dict(line.split(": ", 1) for line in lines)
+    # The setup lines lead every answer; `test_status_leads_with_setup` reads them.
+    assert list(lines)[:3] == SETUP_LINES
+    return {name: value for name, value in lines.items() if name not in SETUP_LINES}
+
+
+SETUP_LINES = ["Hooks", "Signed in", "Company context"]
+
+
+@pytest.mark.parametrize("client", ["codex", "claude"])
+def test_status_leads_with_setup(tmp_path, monkeypatch, client):
+    """Hooks, sign-in and the briefing: what a member checks at the end of setup."""
+    import context_briefing
+    import plugin_connection
+
+    path, cfg, root, calls, run = setup(tmp_path, monkeypatch, client=client)
+
+    def setup_lines():
+        lines = command("status", client, path, cfg, root)["reason"].split("\n")[2:5]
+        return dict(line.split(": ", 1) for line in lines)
+
+    sign_in = "/mcp" if client == "claude" else "codex mcp login pensieve"
+    lines = setup_lines()
+    assert lines["Hooks"] == "running"
+    assert lines["Signed in"].startswith("no; ") and sign_in in lines["Signed in"]
+    assert lines["Company context"] == "not loaded; sign in first"
+
+    monkeypatch.setattr(plugin_connection, "installation_proof", lambda *args: "pcap_proof")
+    monkeypatch.setattr(plugin_connection, "connected_profile", lambda *args: {"user_id": "u"})
+    assert setup_lines() == {
+        "Hooks": "running",
+        "Signed in": "yes",
+        "Company context": "not loaded yet; send a message, then check again",
+    }
+    state = context_briefing.state_path(cfg, client, SESSION)
+    state.parent.mkdir(mode=0o700, exist_ok=True)
+    owner = "353e0b53-8178-4a3c-8d40-a07414144741"
+    save_private_json(state, {"user_id": owner, "needs_refresh": True})
+    assert setup_lines()["Company context"].startswith("not loaded yet")
+    save_private_json(state, {"user_id": owner})
+    assert setup_lines()["Company context"] == "loaded in this conversation"
+    assert calls == []  # Read from local files; nothing is sent.
 
 
 @pytest.mark.parametrize("client", ["codex", "claude"])

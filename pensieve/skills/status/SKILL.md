@@ -1,17 +1,18 @@
 ---
 name: status
-description: Shows whether this conversation's transcript is being saved to Pensieve. A command the member types themselves, as `/pensieve:status` in Claude Code or `$pensieve:status` in Codex; the Pensieve hooks answer it before any agent runs.
+description: Shows whether the Pensieve plugin is set up here (hooks, sign-in, company context) and whether this conversation's transcript is being saved. A command the member types themselves, as `/pensieve:status` in Claude Code or `$pensieve:status` in Codex; the Pensieve hooks answer it before any agent runs.
 license: Proprietary
 disable-model-invocation: true
 metadata:
-  summary: Shows whether this conversation's transcript is being saved to Pensieve.
+  summary: Shows whether the plugin is set up here and whether this conversation's transcript is being saved.
   control: status
 ---
 
-# Saving status
+# Pensieve status
 
-The saving status was **not** read. Say so plainly, and do not say or guess
-whether this conversation is being saved.
+The status was **not** read. Say so plainly, and do not say or guess whether
+the plugin is signed in, whether company context was loaded or whether this
+conversation is being saved.
 
 The Pensieve capture hook answers this command itself, before any agent sees
 it. You are reading this file, so the hook did not act: either its hooks are

@@ -482,8 +482,11 @@ saved anyway (sharing off, stopped earlier, or paused on the machine), so
 
 `/pensieve:status` or `$pensieve:status` is a third command (skill
 `pensieve/skills/status`), recognised and answered the same way, that changes
-nothing. Its reply is a title, `Pensieve transcript status`, then one `Name: value` line
-per fact: `Saving` (`on`, `off`, `not yet` or
+nothing. Its reply is a title, `Pensieve status`, then one `Name: value` line
+per fact. Three setup lines lead, so it also serves as the last step of setup:
+`Hooks` (always `running`, since the reply is the hook's own), `Signed in`
+(`yes`, or `no` with the host's sign-in) and `Company context` (whether the
+briefing hook delivered a briefing to this conversation). Then `Saving` (`on`, `off`, `not yet` or
 `paused for this conversation`), then only those that apply: `Reason` (paused
 on this machine, no company used yet, a second company, stopped earlier, sharing
 off, or the service holding or refusing uploads), `Held` (turns kept on the

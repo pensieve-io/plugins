@@ -1444,7 +1444,7 @@ def conversation_status(
         saving = "not yet"
     else:
         saving = "off" if unsaved else "on"
-    lines = {"Saving": saving}
+    lines = {**setup_lines(config, client, session), "Saving": saving}
     if unsaved:
         lines["Reason"] = unsaved
     if paused:
@@ -1474,9 +1474,50 @@ def conversation_status(
     if saved:
         # Whatever the state now, what was saved earlier is still in Pensieve.
         lines["Transcript"] = TRANSCRIPT_URL.format(context=saved[-1]["context"], session=session)
-    title = "Pensieve transcript status"
+    title = "Pensieve status"
     rows = "\n".join(f"{k}: {v}" for k, v in lines.items())
     return command_answer(payload, client, f"{title}\n{'─' * len(title)}\n{rows}")
+
+
+def setup_lines(config: Path, client: str, session: str) -> dict:
+    """Whether the plugin is set up here: its hooks, its sign-in and the briefing.
+
+    The three things a member cannot otherwise see, and the last step of setup.
+    Local files only, like the rest of the answer. The hooks line is constant:
+    this reply is the hook's own, so a member reading it has hooks that run.
+    """
+    from capture_config import load_config
+    from context_briefing import read_state, state_path
+    from plugin_connection import connected_profile, installation_proof
+
+    try:
+        proof = installation_proof(config, client)
+        profiles = load_config(config, client)["profiles"] if proof else []
+        signed_in = proof is not None and connected_profile(profiles, client, proof) is not None
+    except (OSError, ValueError):
+        signed_in = False
+    try:
+        briefing = read_state(state_path(config, client, session))
+    except (OSError, ValueError):
+        briefing = {}
+    # The briefing hook clears `needs_refresh` only once a briefing was delivered.
+    loaded = signed_in and "user_id" in briefing and briefing.get("needs_refresh") is not True
+    sign_in = (
+        "type /mcp and choose Connect next to Pensieve"
+        if client == "claude"
+        else "run `codex mcp login pensieve` in a terminal"
+    )
+    if loaded:
+        context = "loaded in this conversation"
+    elif signed_in:
+        context = "not loaded yet; send a message, then check again"
+    else:
+        context = "not loaded; sign in first"
+    return {
+        "Hooks": "running",
+        "Signed in": "yes" if signed_in else f"no; {sign_in}, then start a new conversation",
+        "Company context": context,
+    }
 
 
 def context_label(config: Path, client: str, session: str, context: int) -> str:
