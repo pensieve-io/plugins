@@ -12,7 +12,7 @@ using the device credential registered through MCP sign-in in
 that calls one. Native MCP discovery registers the private installation proof
 alongside verified OAuth; transcript sharing remains independently optional.
 
-Hook adapters send `client` (`claude` or `codex`), the host `session_id` UUID,
+Hook adapters send `client` (`claude`, `codex` or `cursor`), the host `session_id` UUID,
 and the actual `event` (`SessionStart` or `UserPromptSubmit`). Optional `source`
 records startup/clear/compact; Codex's `turn_id` preserves native capture
 attribution. A private `delivery_id` UUID is stable during the host run and
@@ -121,6 +121,36 @@ automatically. Explicit reset clears that harness's cached profile, fences queue
 work and creates a fresh proof. Account mismatch revokes the old installation;
 reconnect cannot reactivate it. Native OAuth logout alone does not revoke hooks.
 No new agent-visible tool participates in connection or capture.
+
+## Cursor
+
+Cursor's package is `pensieve/.cursor-plugin/plugin.json`, with its own MCP
+configuration (`cursor.mcp.json`, the URL alone) and hooks (`hooks/cursor.json`),
+both run by `cursor_briefing.py`. It shares the installation proof and the
+briefing endpoint with Claude and Codex and differs in three ways, each
+measured in [client probes](client-probes.md):
+
+- **Linking.** Cursor has no dynamic header and its MCP requests carry no id a
+  hook also sees, so neither the header nor a tool-call claim can pair it. An
+  unlinked installation posts its proof as bearer to `POST /hooks/link` with
+  `{"client": "cursor"}`, then opens
+  `https://app.pensieve.uk/oauth/conversation-capture?client=cursor&link=<sha256 of the proof>`.
+  The member, signed in to the web app, chooses **Connect Cursor**, which
+  accepts the offer once within 15 minutes. The page is given the digest, never
+  the proof. It reopens at most every ten minutes while unlinked; where no
+  browser can be opened (anything but macOS) the agent is given the link to
+  pass on. `/hooks/connection` refusing with 401 or 403 is what counts as
+  unlinked: an unreachable service starts no offer.
+- **When a briefing loads.** Only `sessionStart` and `postToolUse` can add
+  context. A new chat is briefed at `sessionStart`. A chat that began before
+  linking is briefed after its next tool call, once. There is no per-prompt
+  refresh, so every request is sent as `SessionStart` with `force_refresh`.
+- **Output.** `{"additional_context": "..."}`; the script unwraps the
+  service's `hookSpecificOutput.additionalContext`.
+
+Delivery receipts, tool binding, branch recall and conversation saving are not
+implemented for Cursor. Its role skills are the three shared ones; the pause,
+resume and status skills belong to conversation saving and are left out.
 
 ## Delivery receipt
 

@@ -57,6 +57,9 @@ BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
 # OAuth then pairs it. Cloud sessions' connectors never send the plugin header.
 CLAIM_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-claim"
+# Cursor can pair neither by header nor by tool call, so its hook offers its
+# proof here and the member accepts it in the browser (`cursor_briefing.py`).
+LINK_ENDPOINT = "https://mcp.pensieve.uk/hooks/link"
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -76,6 +79,7 @@ def checked_endpoint(value: str) -> str:
         BRIEFING_ENDPOINT,
         BINDING_ENDPOINT,
         CLAIM_ENDPOINT,
+        LINK_ENDPOINT,
         CONNECTION_ENDPOINT,
         RECALL_ENDPOINT,
         MARKER_ENDPOINT,
@@ -101,6 +105,7 @@ def checked_endpoint(value: str) -> str:
             "/hooks/briefing",
             "/hooks/tool-binding",
             "/hooks/tool-claim",
+            "/hooks/link",
             "/hooks/connection",
             "/hooks/recall",
             "/hooks/marker",

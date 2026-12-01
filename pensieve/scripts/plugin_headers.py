@@ -14,7 +14,7 @@ HEADER = "X-Pensieve-Plugin"
 
 
 def header_path(config, client):
-    if client not in {"claude", "codex"}:
+    if client not in {"claude", "codex", "cursor"}:
         raise ValueError("Invalid plugin client")
     return config.with_name(f"mcp-headers-{client}.json")
 
