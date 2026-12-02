@@ -494,3 +494,13 @@ def test_compaction_recovery_requests_a_forced_server_briefing(
     assert "context_briefing(" not in fallback
     assert "will retry automatically" in fallback
     assert SESSION in fallback
+
+
+def test_a_cursor_payload_is_not_a_claude_or_codex_hooks_to_handle():
+    """Cursor can run this plugin's Claude Code hooks beside its own: they stand down."""
+    claude = {"hook_event_name": "Stop", "session_id": "s"}
+    assert receipt.hook_payload(json.dumps(claude).encode(), 1024) == claude
+    cursor = {**claude, "cursor_version": "3.32.10"}
+    assert receipt.hook_payload(json.dumps(cursor).encode(), 1024) is None
+    assert receipt.hook_payload(b"x" * 2000, 1024) is None
+    assert receipt.hook_payload(b"[]", 1024) is None

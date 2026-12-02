@@ -59,7 +59,7 @@ from capture_state import (
     record_context_use,
     scope_revoked,
 )
-from context_receipt import conversation_id, json_object, transcript_tail
+from context_receipt import conversation_id, hook_payload, json_object, transcript_tail
 
 UPLOAD_ENDPOINT = "https://mcp.pensieve.uk/hooks/conversations"
 CONFIG_PATH = Path.home() / ".config/pensieve/capture.json"
@@ -1740,8 +1740,8 @@ def main() -> None:
     raw = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
     result = {}
     try:
-        payload = json.loads(raw) if len(raw) <= MAX_INPUT_BYTES else None
-        if isinstance(payload, dict):
+        payload = hook_payload(raw, MAX_INPUT_BYTES)
+        if payload is not None:
             result = run_hook(payload, args.client, args.config, args.state, args.endpoint)
     except sqlite3.OperationalError:
         # Concurrent hooks never wait on a lock; the next lifecycle hook retries.

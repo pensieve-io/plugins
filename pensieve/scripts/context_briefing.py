@@ -32,7 +32,7 @@ from context_receipt import (
     MAX_INPUT_BYTES,
     conversation_id,
     fallback_primer,
-    json_object,
+    hook_payload,
     latest_receipt,
     send_receipt,
 )
@@ -338,7 +338,7 @@ def main() -> None:
     parser.add_argument("--connection-endpoint", type=checked_endpoint, default=CONNECTION_ENDPOINT)
     args = parser.parse_args()
     raw = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
-    payload = json_object(raw) if len(raw) <= MAX_INPUT_BYTES else None
+    payload = hook_payload(raw, MAX_INPUT_BYTES)
     if payload is None:
         print("{}")
         return

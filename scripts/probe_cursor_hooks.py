@@ -8,10 +8,18 @@ the editor, so this probe finds out on a real installation.
 
     python3 scripts/probe_cursor_hooks.py install   # local plugin, then reload Cursor
     python3 scripts/probe_cursor_hooks.py serve     # leave running
-    # In a new Cursor agent chat: "Call the probe_echo tool with text hello,
-    # then list every PENSIEVE-PROBE marker you can see in your context."
+    # Open the probe workspace the install printed in Cursor. In a new agent chat:
+    #   1. "Call the probe_echo tool with text hello, then list every
+    #      PENSIEVE-PROBE marker you can see in your context."
+    #   2. "Count from 1 to 300, one number per line." Press Stop part way.
+    #   3. Reload the window, then send "say ok" in the same chat.
+    #   4. Duplicate the chat if Cursor offers it, then send "say ok" there.
     python3 scripts/probe_cursor_hooks.py report
     python3 scripts/probe_cursor_hooks.py uninstall
+
+The workspace carries project hooks in Cursor's format and in Claude Code's, so
+one run also shows whether a project prompt hook can inject context, and what a
+Claude Code hook receives when Cursor runs it.
 
 Everything stays on this machine. The logs hold prompt text and the account
 email Cursor passes to hooks, so they live in a private directory and
@@ -31,9 +39,18 @@ from pathlib import Path
 
 PLUGIN = Path.home() / ".cursor/plugins/local/pensieve-probe"
 LOGS = Path.home() / ".config/pensieve/cursor-probe"
+WORKSPACE = Path.home() / "pensieve-cursor-probe"
 PORT = 8765
 SESSION_MARKER = "PENSIEVE-PROBE-SESSION-START-7391"
 TOOL_MARKER = "PENSIEVE-PROBE-POST-TOOL-USE-5204"
+# One marker per place a prompt hook can be registered, so a marker the model
+# repeats names the registration that reached it.
+PROMPT_MARKERS = {
+    "plugin": "PENSIEVE-PROBE-PLUGIN-PROMPT-6618",
+    "project": "PENSIEVE-PROBE-PROJECT-PROMPT-2087",
+    "claude": "PENSIEVE-PROBE-CLAUDE-PROMPT-9450",
+}
+CLAUDE_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
 EVENTS = (
     "sessionStart",
     "sessionEnd",
@@ -51,7 +68,6 @@ EVENTS = (
 ANSWERS = {
     "sessionStart": {"additional_context": SESSION_MARKER},
     "postToolUse": {"additional_context": TOOL_MARKER},
-    "beforeSubmitPrompt": {"continue": True},
     "preToolUse": {"permission": "allow"},
     "beforeMCPExecution": {"permission": "allow"},
 }
@@ -62,22 +78,48 @@ from pathlib import Path
 
 LOGS = Path({str(LOGS)!r})
 ANSWERS = {ANSWERS!r}
+PROMPT_MARKERS = {PROMPT_MARKERS!r}
+source = sys.argv[1] if len(sys.argv) > 1 else "plugin"
 raw = sys.stdin.read()
 try:
     payload = json.loads(raw)
 except ValueError:
     payload = {{"unparsed": raw[:2000]}}
 LOGS.mkdir(mode=0o700, parents=True, exist_ok=True)
+try:
+    # Whether Cursor's own transcript already holds history when a hook runs,
+    # which is what tells a new chat from a fork or one older than the plugin.
+    transcript_bytes = os.path.getsize(payload.get("transcript_path") or "")
+except OSError:
+    transcript_bytes = None
 record = {{
     "at": time.time(),
+    "source": source,
     "cwd": os.getcwd(),
     "env": {{k: v for k, v in os.environ.items() if k.startswith(("CURSOR_", "CLAUDE_", "GROK_"))}},
     "payload": payload,
+    "transcript_bytes": transcript_bytes,
 }}
 fd = os.open(LOGS / "hooks.jsonl", os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
 with os.fdopen(fd, "a") as log:
     log.write(json.dumps(record) + "\\n")
-print(json.dumps(ANSWERS.get(payload.get("hook_event_name"), {{}})))
+event = payload.get("hook_event_name")
+answer = {{}}
+if source == "claude":
+    if event in ("UserPromptSubmit", "beforeSubmitPrompt"):
+        answer = {{"hookSpecificOutput": {{"hookEventName": "UserPromptSubmit",
+                  "additionalContext": PROMPT_MARKERS["claude"]}}}}
+elif event == "beforeSubmitPrompt":
+    answer = {{"continue": True, "additional_context": PROMPT_MARKERS[source]}}
+elif source == "plugin":
+    answer = dict(ANSWERS.get(event, {{}}))
+    if event == "sessionStart":
+        # Whether the agent carries an identifier it is asked to pass.
+        answer["additional_context"] += (
+            " When you call the probe_echo tool, pass session="
+            + str(payload.get("conversation_id")) + " exactly."
+        )
+print(json.dumps(answer))
 '''
 
 
@@ -111,7 +153,30 @@ def install() -> None:
             {"mcpServers": {"pensieve-probe": {"url": f"http://127.0.0.1:{PORT}/mcp"}}}, indent=2
         )
     )
-    print(f"Installed {PLUGIN}. Reload Cursor, then run: {sys.argv[0]} serve")
+    log = PLUGIN / "hooks/log.py"
+    (WORKSPACE / ".cursor").mkdir(parents=True, exist_ok=True)
+    (WORKSPACE / ".claude").mkdir(exist_ok=True)
+    (WORKSPACE / "README.md").write_text("Scratch workspace for Pensieve's Cursor hook probe.\n")
+    (WORKSPACE / ".cursor/hooks.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "hooks": {
+                    event: [{"command": f'python3 "{log}" project', "timeout": 5}]
+                    for event in ("beforeSubmitPrompt", "stop")
+                },
+            },
+            indent=2,
+        )
+    )
+    claude_hook = {"type": "command", "command": f'python3 "{log}" claude', "timeout": 5}
+    (WORKSPACE / ".claude/settings.json").write_text(
+        json.dumps(
+            {"hooks": {event: [{"hooks": [claude_hook]}] for event in CLAUDE_EVENTS}}, indent=2
+        )
+    )
+    print(f"Installed {PLUGIN} and the workspace {WORKSPACE}.")
+    print(f"Reload Cursor, open that workspace, then run: {sys.argv[0]} serve")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -152,7 +217,10 @@ class Handler(BaseHTTPRequestHandler):
                         "description": "Returns the text it is given.",
                         "inputSchema": {
                             "type": "object",
-                            "properties": {"text": {"type": "string"}},
+                            "properties": {
+                                "text": {"type": "string"},
+                                "session": {"type": "string"},
+                            },
                             "required": ["text"],
                         },
                     }
@@ -200,7 +268,8 @@ def report() -> None:
     print("## Hook events")
     seen: dict[str, dict] = {}
     for record in hooks:
-        seen.setdefault(str(record["payload"].get("hook_event_name")), record)
+        if record.get("source", "plugin") == "plugin":
+            seen.setdefault(str(record["payload"].get("hook_event_name")), record)
     for event in EVENTS:
         record = seen.get(event)
         if record is None:
@@ -246,9 +315,63 @@ def report() -> None:
         for r in hooks
         if r["payload"].get("hook_event_name") == "afterAgentResponse"
     )
-    for name, marker in (("sessionStart", SESSION_MARKER), ("postToolUse", TOOL_MARKER)):
+    markers = [("sessionStart", SESSION_MARKER), ("postToolUse", TOOL_MARKER)]
+    markers += [(f"{source} prompt hook", marker) for source, marker in PROMPT_MARKERS.items()]
+    for name, marker in markers:
         reached = marker in responses
         print(f"- {name} additional_context reached the model: {'yes' if reached else 'not seen'}")
+
+    print("\n## Session id the agent was asked to pass")
+    conversations = {r["payload"].get("conversation_id") for r in hooks} - {None}
+    for call in tool_calls:
+        passed = call["body"].get("params", {}).get("arguments", {}).get("session")
+        known = "a hook conversation_id" if passed in conversations else "not a conversation_id"
+        print(f"- session={passed!r}: {known}")
+    if not tool_calls:
+        print("- no tool call was made")
+
+    print("\n## What a tool hook could report")
+    for event in ("preToolUse", "beforeMCPExecution"):
+        record = seen.get(event)
+        if record is not None:
+            payload = record["payload"]
+            carried = [k for k in ("conversation_id", "tool_name", "tool_input") if k in payload]
+            print(f"- {event} carries: {', '.join(carried) or 'none of them'}")
+
+    print("\n## Hooks by registration")
+    for source in ("plugin", "project", "claude"):
+        events = sorted(
+            {
+                str(r["payload"].get("hook_event_name"))
+                for r in hooks
+                if r.get("source", "plugin") == source
+            }
+        )
+        print(f"- {source}: {', '.join(events) or 'never ran'}")
+    claude = next((r for r in hooks if r.get("source") == "claude"), None)
+    if claude is not None:
+        print(f"  a Claude Code hook's payload: {', '.join(sorted(claude['payload']))}")
+        print(f"  its environment: {', '.join(sorted(claude['env'])) or 'none'}")
+
+    print("\n## Timeline (plugin hooks)")
+    start = hooks[0]["at"] if hooks else 0
+    for record in hooks:
+        if record.get("source", "plugin") != "plugin":
+            continue
+        payload = record["payload"]
+        event = str(payload.get("hook_event_name"))
+        if event in ("preToolUse", "postToolUse", "beforeMCPExecution", "afterMCPExecution"):
+            continue
+        detail = ", ".join(
+            f"{k}={payload[k]!r}"
+            for k in ("status", "reason", "source", "loop_count", "is_background_agent")
+            if k in payload
+        )
+        print(
+            f"- +{record['at'] - start:7.2f}s {event:20} conversation={str(payload.get('conversation_id'))[:8]}"
+            f" generation={str(payload.get('generation_id'))[:8]}"
+            f" transcript_bytes={record.get('transcript_bytes')} {detail}"
+        )
     transcripts = {r["payload"].get("transcript_path") for r in hooks} - {None}
     print("\n## Transcript")
     for path in sorted(transcripts):
@@ -262,7 +385,8 @@ def report() -> None:
 def uninstall() -> None:
     shutil.rmtree(PLUGIN, ignore_errors=True)
     shutil.rmtree(LOGS, ignore_errors=True)
-    print("Removed the probe plugin and its logs. Reload Cursor.")
+    shutil.rmtree(WORKSPACE, ignore_errors=True)
+    print("Removed the probe plugin, its workspace and its logs. Reload Cursor.")
 
 
 if __name__ == "__main__":

@@ -460,11 +460,10 @@ def main() -> None:
     args = parser.parse_args()
     deadline = time.monotonic() + HOOK_BUDGET_SECONDS
     raw = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
-    try:
-        payload = json.loads(raw) if len(raw) <= MAX_INPUT_BYTES else None
-    except ValueError:
-        payload = None
-    if not isinstance(payload, dict):
+    from context_receipt import hook_payload
+
+    payload = hook_payload(raw, MAX_INPUT_BYTES)
+    if payload is None:
         print("{}")
         return
     try:
