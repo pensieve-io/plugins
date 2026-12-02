@@ -254,6 +254,9 @@ def run_hook(
             state.get("needs_refresh") is True or state.get("user_id") != profile["user_id"]
         )
         state.update(needs_refresh=True, user_id=profile["user_id"])
+        if event == "SessionStart":
+            # A new, resumed, cleared or compacted window holds no briefing yet.
+            state.pop("briefed_user_id", None)
         save_private_json(path, state)
         receipt = latest_receipt(payload.get("transcript_path"), session, client)
         force = needs_refresh or event == "SessionStart" or receipt is None or receipt[1] == "reset"
@@ -307,6 +310,9 @@ def run_hook(
             ):
                 if available:
                     state.pop("needs_refresh", None)
+                    # What the status command reads. `needs_refresh` is set while
+                    # a request is in flight, which is when Codex answers status.
+                    state["briefed_user_id"] = profile["user_id"]
                 save_private_json(path, state)
                 return result
         save_private_json(path, state)

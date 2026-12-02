@@ -133,9 +133,8 @@ def test_failed_refresh_cannot_reuse_an_older_acknowledged_briefing(setup, monke
     restored = briefing.run_hook(payload(), "codex", path)
     assert restored["hookSpecificOutput"]["additionalContext"] == "restored company primer"
     assert calls[-1][1]["force_refresh"] is True
-    assert "needs_refresh" not in json.loads(
-        briefing.state_path(path, "codex", SESSION).read_text()
-    )
+    state = json.loads(briefing.state_path(path, "codex", SESSION).read_text())
+    assert "needs_refresh" not in state and state["briefed_user_id"] == OWNER
     briefing.run_hook(payload(), "codex", path)
     assert "force_refresh" not in calls[-1][1]
 

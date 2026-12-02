@@ -49,6 +49,23 @@ def connect_message(client: str) -> str:
     )
 
 
+# The member's own sign-in in each host, for text they read themselves.
+SIGN_IN = {
+    "claude": "type /mcp and choose Connect next to Pensieve",
+    "codex": "run `codex mcp login pensieve` in a terminal",
+}
+
+
+def paired_profile(config: Path, client: str) -> dict | None:
+    """The installation's own profile from local files alone; None until its hooks connect."""
+    token = installation_proof(config, client)
+    try:
+        profiles = load_config(config, client)["profiles"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return connected_profile(profiles, client, token) if token else None
+
+
 def connected_profile(profiles: list, client: str, token: str) -> dict | None:
     """The installation's own briefing profile, once its briefing hook has connected."""
     for profile in profiles:

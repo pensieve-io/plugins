@@ -1425,9 +1425,10 @@ def command_answer(payload: dict, client: str, reason: str) -> dict:
 def conversation_status(
     payload: dict, client: str, session: str, config: Path, state_root: Path
 ) -> dict:
-    """Tell the member whether this conversation is being saved, in the model's place.
+    """Tell the member whether the plugin is set up and this conversation saved.
 
-    Local state only: the transcript's newest marker and the spool are read,
+    Answered in the model's place, from local state only: the installation's
+    profile, the briefing state, the transcript's newest marker and the spool are read,
     nothing is scanned, changed or sent, so the times are those of the last
     capture hook. A failure raises, and the prompt reaches the model as the
     skill, whose text says the status was not read.
@@ -1449,13 +1450,19 @@ def conversation_status(
         saving = "not yet"
     else:
         saving = "off" if unsaved else "on"
-    lines = {"Saving": saving}
+    from context_briefing import read_state, state_path
+
+    try:
+        briefing = read_state(state_path(config, client, session))
+    except (OSError, ValueError):
+        briefing = {}
+    lines = {**setup_lines(config, client, briefing), "Saving": saving}
     if unsaved:
         lines["Reason"] = unsaved
     if paused:
         lines["Resume"] = ("/" if client == "claude" else "$") + "pensieve:resume"
     if segments:
-        lines["Context"] = context_label(config, client, session, segments[-1]["context"])
+        lines["Context"] = context_label(briefing, segments[-1]["context"])
     if saved:
         newest_save = datetime.fromisoformat(max(s["last_saved_at"] for s in saved))
         lines["Last saved"] = newest_save.strftime("%Y-%m-%d %H:%M UTC")
@@ -1479,19 +1486,38 @@ def conversation_status(
     if saved:
         # Whatever the state now, what was saved earlier is still in Pensieve.
         lines["Transcript"] = TRANSCRIPT_URL.format(context=saved[-1]["context"], session=session)
-    title = "Pensieve transcript status"
+    title = "Pensieve status"
     rows = "\n".join(f"{k}: {v}" for k, v in lines.items())
     return command_answer(payload, client, f"{title}\n{'─' * len(title)}\n{rows}")
 
 
-def context_label(config: Path, client: str, session: str, context: int) -> str:
-    """`Name - id` when the briefing hook stored this context's name, else the id alone."""
-    from context_briefing import read_state, state_path
+def setup_lines(config: Path, client: str, briefing: dict) -> dict:
+    """Whether the plugin is set up here: its hooks, its sign-in and the briefing.
 
-    try:
-        named = read_state(state_path(config, client, session)).get("context")
-    except (OSError, ValueError):
-        named = None
+    The three things a member cannot otherwise see, and the last step of setup.
+    The hooks line is constant: this reply is the hook's own, so a member
+    reading it has hooks that run. The sign-in is known only once a hook has
+    connected with it, so its absence is "not confirmed", never "no".
+    """
+    from plugin_connection import SIGN_IN, paired_profile
+
+    profile = paired_profile(config, client)
+    if profile is None:
+        signed_in = (
+            "not confirmed yet; ask your AI something about your company, then check again. "
+            f"If this stays, {SIGN_IN[client]}"
+        )
+        context = "not loaded; it loads once signed in"
+    elif briefing.get("briefed_user_id") == profile["user_id"]:
+        signed_in, context = "yes", "loaded in this conversation"
+    else:
+        signed_in, context = "yes", "not loaded yet; send a message, then check again"
+    return {"Hooks": "running", "Signed in": signed_in, "Company context": context}
+
+
+def context_label(briefing: dict, context: int) -> str:
+    """`Name - id` when the briefing hook stored this context's name, else the id alone."""
+    named = briefing.get("context")
     if isinstance(named, dict) and named.get("id") == context:
         return f"{named.get('name')} - {context}"
     return str(context)
