@@ -3,6 +3,7 @@
 import hashlib
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import capture_protocol as protocol
@@ -105,6 +106,59 @@ def test_incompatible_service_preserves_exact_outbox_then_recovers(tmp_path, mon
         assert state["uploads"] == [before[0]] and pending(root) == 0
         status = capture.saving_status(root, "codex", SESSION)["segments"][0]
         assert status["status"] == "accepted" and status["last_saved_at"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+        protocol._cache.clear()
+
+
+def test_a_slow_compatibility_check_still_uploads():
+    """A cloud sandbox answers the check in about 0.2 s; a 0.25 s limit sent nothing."""
+    body = json.dumps({"batch_id": "b", "segment_id": "s", "events": [{}]}).encode()
+    batch = {
+        "id": "b",
+        "segment": "s",
+        "body": body,
+        "sha": hashlib.sha256(body).hexdigest(),
+        "event_ids": json.dumps(["e"]),
+    }
+    uploads = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            time.sleep(0.4)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(MANIFEST).encode())
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            uploads.append(raw)
+            result = {
+                "batch_id": "b",
+                "batch_sha256": hashlib.sha256(raw).hexdigest(),
+                "segment_id": "s",
+                "conversation_id": SESSION,
+                "accepted_events": 1,
+                "expires_at": None,
+            }
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(result).encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    endpoint = f"http://127.0.0.1:{server.server_port}/hooks/conversations"
+    try:
+        protocol._cache.clear()
+        # 1.9 s is what an ordinary hook leaves its uploads.
+        assert capture.upload(batch, "key", endpoint, 1.9)["status"] == "accepted"
+        assert uploads == [body]
     finally:
         server.shutdown()
         server.server_close()

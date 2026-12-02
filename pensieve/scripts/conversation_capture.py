@@ -79,6 +79,11 @@ MARKER_TIMEOUT_SECONDS = 1.0
 # Claude can run Stop before its final reply reaches the transcript, then write
 # it while the hook runs: about 0.1 s later on Claude Code 2.1.332.
 CLAUDE_STOP_WAIT_SECONDS = 0.75
+# The compatibility check opens its own connection. From a Claude Code cloud
+# sandbox that exchange took about 0.2 s, and at a 0.25 s limit every check
+# timed out, so no upload was ever sent (1 December 2026). It takes at most
+# this, and half the upload's remaining time, so the upload still has room.
+CAPABILITY_TIMEOUT_SECONDS = 1.0
 
 
 def connect_state(root: Path, client: str, session: str) -> sqlite3.Connection:
@@ -626,7 +631,7 @@ def unavailable(outcome: str) -> dict:
 def upload(batch: dict, key: str, endpoint: str, timeout: float) -> dict | str:
     endpoint = checked_endpoint(endpoint)
     deadline = time.monotonic() + timeout
-    compatibility = check(endpoint, "upload", min(0.25, timeout / 2))
+    compatibility = check(endpoint, "upload", min(CAPABILITY_TIMEOUT_SECONDS, timeout / 2))
     if compatibility == "unavailable":
         return unavailable("network_error")
     if compatibility != "compatible":
