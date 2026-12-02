@@ -23,6 +23,7 @@ from capture_config import (
 from plugin_headers import HEADER, header_path, prepare_headers, read_headers
 
 CONNECTION_ENDPOINT = "https://mcp.pensieve.uk/hooks/connection"
+RUNTIMES = {"claude": "claude_code_cli", "codex": "codex_cli", "cursor": "cursor"}
 
 
 def installation_token(config: Path, client: str) -> str:
@@ -88,7 +89,7 @@ def connection(config: Path, client: str, token: str, endpoint: str, request) ->
         "client": client,
         "upload_key": token,
         "briefing_enabled": True,
-        "runtime": "claude_code_cli" if client == "claude" else "codex_cli",
+        "runtime": RUNTIMES[client],
         "host_version": "",
     }
     install_profile(config, profile, replace_client=True)

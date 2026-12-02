@@ -126,31 +126,59 @@ No new agent-visible tool participates in connection or capture.
 
 Cursor's package is `pensieve/.cursor-plugin/plugin.json`, with its own MCP
 configuration (`cursor.mcp.json`, the URL alone) and hooks (`hooks/cursor.json`),
-both run by `cursor_briefing.py`. It shares the installation proof and the
-briefing endpoint with Claude and Codex and differs in three ways, each
-measured in [client probes](client-probes.md):
+all run by `cursor_hook.py`. It shares the installation proof, the briefing
+endpoint, the capture engine and the upload protocol with Claude and Codex.
+What differs was measured in [client probes](client-probes.md):
 
 - **Linking.** Cursor has no dynamic header and its MCP requests carry no id a
   hook also sees, so neither the header nor a tool-call claim can pair it. An
   unlinked installation posts its proof as bearer to `POST /hooks/link` with
   `{"client": "cursor"}`, then opens
   `https://app.pensieve.uk/oauth/conversation-capture?client=cursor&link=<sha256 of the proof>`.
-  The member, signed in to the web app, chooses **Connect Cursor**, which
-  accepts the offer once within 15 minutes. The page is given the digest, never
-  the proof. It reopens at most every ten minutes while unlinked; where no
-  browser can be opened (anything but macOS) the agent is given the link to
-  pass on. `/hooks/connection` refusing with 401 or 403 is what counts as
-  unlinked: an unreachable service starts no offer.
-- **When a briefing loads.** Only `sessionStart` and `postToolUse` can add
-  context. A new chat is briefed at `sessionStart`. A chat that began before
-  linking is briefed after its next tool call, once. There is no per-prompt
-  refresh, so every request is sent as `SessionStart` with `force_refresh`.
-- **Output.** `{"additional_context": "..."}`; the script unwraps the
-  service's `hookSpecificOutput.additionalContext`.
+  The member, signed in to the web app, answers the page's transcript question;
+  either answer accepts the offer, once, within 15 minutes. The page is given
+  the digest, never the proof. It reopens at most every ten minutes while
+  unlinked; where no browser can be opened (anything but macOS) the agent is
+  given the link to pass on. `/hooks/connection` or the briefing refusing with
+  401 or 403 is what counts as unlinked: an unreachable service starts no offer.
+- **When a briefing loads.** `sessionStart` does not always fire, so every
+  `beforeSubmitPrompt` asks for a briefing as `UserPromptSubmit`, forcing a full
+  one on a chat's first prompt and after `preCompact`. The delivery token of
+  the briefing a prompt received is acknowledged on the next prompt: Cursor's
+  transcript is written too late to read a receipt from.
+- **Output.** `{"continue": true, "additional_context": "..."}`. The capture
+  marker, consent marker and delivery comment are removed first: they are the
+  plugin's, and in Cursor the model has no use for them.
+- **Which company a chat uses.** After a Pensieve tool call
+  (`afterMCPExecution`, never a hook that could answer a permission), the hook
+  works out the context the call named with the same rule the other clients'
+  transcripts are read by, and posts it to `POST /hooks/context-use` with
+  `{"client": "cursor", "session_id", "context_id"}`. That is what makes later
+  briefings and markers name the company.
+- **Saving.** Cursor's transcript appears only during a chat's first turn and
+  a fork's opens with its parent's turns, so the hooks keep their own journal,
+  `cursor-<conversation>.journal` beside the spools: one line for each prompt,
+  marker, company use, reply (`afterAgentResponse`) and turn end (`stop`, whose
+  `completed`, `aborted` and `error` become `completed`, `interrupted` and
+  `failed`). At `stop` and `sessionEnd` the capture engine reads the journal
+  as it reads a host transcript and a drain uploads it. Tool calls and results
+  are not recorded.
+- **Proving a fresh start.** A chat is saved only when its journal began with
+  it. One whose transcript already had content at the first prompt the hooks
+  saw, or that began before the computer was linked, is marked unproven and
+  never saved. One that looked new is checked when its first turn ends:
+  Cursor's transcript holds one `user` record per prompt, so more of them than
+  the journal has prompts means inherited history (a fork), which also stops
+  saving for good. Nothing is queued until that check can be made.
+- **Pausing.** While `paused.json` exists nothing is journalled, and a chat
+  already being saved stops for good, since what it says meanwhile stays in
+  its window. The per-conversation pause, resume and status skills are not
+  packaged for Cursor.
 
-Delivery receipts, tool binding, branch recall and conversation saving are not
-implemented for Cursor. Its role skills are the three shared ones; the pause,
-resume and status skills belong to conversation saving and are left out.
+The journal holds prompt and reply text in a private file and is not removed
+after upload, because the engine reads it by position. Cursor keeps the same
+text in its own transcript beside it. Branch recall, commit anchors and images
+are not implemented for Cursor.
 
 ## Delivery receipt
 

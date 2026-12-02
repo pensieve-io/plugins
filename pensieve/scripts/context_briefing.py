@@ -58,8 +58,10 @@ BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # OAuth then pairs it. Cloud sessions' connectors never send the plugin header.
 CLAIM_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-claim"
 # Cursor can pair neither by header nor by tool call, so its hook offers its
-# proof here and the member accepts it in the browser (`cursor_briefing.py`).
+# proof here and the member accepts it in the browser (`cursor_hook.py`).
 LINK_ENDPOINT = "https://mcp.pensieve.uk/hooks/link"
+# Cursor's MCP requests name no chat, so its hook reports the company a chat used.
+CONTEXT_USE_ENDPOINT = "https://mcp.pensieve.uk/hooks/context-use"
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -80,6 +82,7 @@ def checked_endpoint(value: str) -> str:
         BINDING_ENDPOINT,
         CLAIM_ENDPOINT,
         LINK_ENDPOINT,
+        CONTEXT_USE_ENDPOINT,
         CONNECTION_ENDPOINT,
         RECALL_ENDPOINT,
         MARKER_ENDPOINT,
@@ -106,6 +109,7 @@ def checked_endpoint(value: str) -> str:
             "/hooks/tool-binding",
             "/hooks/tool-claim",
             "/hooks/link",
+            "/hooks/context-use",
             "/hooks/connection",
             "/hooks/recall",
             "/hooks/marker",

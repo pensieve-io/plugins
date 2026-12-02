@@ -39,6 +39,7 @@ class CaptureEvent(EventFields):
         "turn_end",
         "attribution",
         "unknown_boundary",
+        "unproven_history",
         "context_use",
     ]
 
@@ -396,6 +397,32 @@ def prompt(state: dict, content: str, native_turn_id: str | None) -> CaptureEven
     return {"kind": "user", "content": content, "native_turn_id": native_turn_id}
 
 
+def cursor_events(record: dict, session: str, state: dict) -> list[CaptureEvent]:
+    """Decode the journal Cursor's hooks write (`cursor_hook.py`).
+
+    The journal is this plugin's own private file, one record per thing a hook
+    saw, so a record's type is its provenance: nothing here is quoted text.
+    """
+    kind, text = record.get("type"), record.get("text")
+    if kind == "unproven":
+        return [{"kind": "unproven_history"}]
+    if kind == "context_use":
+        context = record.get("context_id")
+        if type(context) is int and context > 0:
+            return [{"kind": "context_use", "context_id": context}]
+    if kind == "turn_end" and record.get("completion") in {"completed", "interrupted", "failed"}:
+        return [{"kind": "turn_end", "content": "", "completion": record["completion"]}]
+    if not isinstance(text, str) or not text:
+        return []
+    if kind == "marker" and (marker := marker_from_text(text, "cursor", session)):
+        return [{"kind": "attribution", "marker": marker}]
+    if kind == "prompt":
+        return [prompt(state, text, None)]
+    if kind == "reply":
+        return [{"kind": "assistant", "content": text}]
+    return []
+
+
 def normalise(
     record: dict, client: str, session: str, state: dict, capture_turn_id: str | None = None
 ) -> list[CaptureEvent]:
@@ -406,6 +433,8 @@ def normalise(
     looking for text; reasoning and embedded instruction records stay local.
     """
     result = []
+    if client == "cursor":
+        return cursor_events(record, session, state)
     if client == "claude" and (
         record.get("sessionId") != session or record.get("isSidechain") is not False
     ):

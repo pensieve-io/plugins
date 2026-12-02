@@ -1771,7 +1771,7 @@ def spool_status(root: Path, client: str, session: str) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client", choices=("claude", "codex"), required=True)
+    parser.add_argument("--client", choices=("claude", "codex", "cursor"), required=True)
     parser.add_argument(
         "--config",
         type=Path,

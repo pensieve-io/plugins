@@ -65,7 +65,22 @@ interrupted reply, a window reload and a forked chat. Cursor 3.32.10.
   The environment also has `CURSOR_VERSION`, but a Claude Code session started
   from Cursor's terminal may inherit that, so the payload is the test.
 
-Not covered by either run: project hooks (`.cursor/hooks.json`), whether Cursor
+### Third run — 2 December 2026
+
+A new chat with two prompts, then a fork of it, recording the size of Cursor's
+transcript at each hook.
+
+- **No transcript at a chat's first prompt.** `transcript_path` was null at
+  `sessionStart` and at the first `beforeSubmitPrompt`, for the new chat and
+  for the fork alike. No payload field tells them apart.
+- **The transcript is complete by the reply.** At the first turn's
+  `afterAgentResponse` and `stop` it held that turn (277 bytes) in the new
+  chat, and the parent's two turns plus the new one (749 bytes) in the fork.
+- **One `user` record per prompt**, including a prompt whose reply was
+  interrupted; tool calls and results sit in `assistant` records.
+- `sessionStart` fired for both chats here.
+
+Not covered by any run: project hooks (`.cursor/hooks.json`), whether Cursor
 runs a Claude Code plugin's hooks, and whether an agent passes an identifier it
 is asked to carry. The chat ran outside the probe workspace and never received
 the `sessionStart` instruction.
