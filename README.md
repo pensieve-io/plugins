@@ -70,6 +70,54 @@ Start a new conversation to use the installed plugin.
 For both command-line clients, `python3` (3.9 or newer) must be available to the
 client's command runner for the bundled hook helper.
 
+### Cursor
+
+Cursor installs a plugin from its Marketplace, a team marketplace or a local
+folder. Pensieve is not in Cursor's Marketplace, so copy the plugin's folder to
+where Cursor loads local plugins from. A symlink out of that folder is skipped,
+which is why this copies; run it again to update.
+
+```sh
+rm -rf /tmp/pensieve-plugins ~/.cursor/plugins/local/pensieve
+git clone --depth 1 https://github.com/pensieve-io/plugins /tmp/pensieve-plugins
+mkdir -p ~/.cursor/plugins/local && cp -R /tmp/pensieve-plugins/pensieve ~/.cursor/plugins/local/pensieve
+```
+
+Restart Cursor, open Customize → MCPs, switch Pensieve on and sign in. Remove
+an earlier standalone Pensieve MCP server first. Then start a new chat: a
+Pensieve page opens in your browser. Answering it connects the plugin's hooks
+on this computer and records whether to save your Cursor conversations; either
+answer connects. `python3` (3.9 or newer) must be on Cursor's path.
+
+On a Teams or Enterprise plan an admin can add it for everyone instead:
+Dashboard → Plugins & MCPs → New marketplace → Import from a repository, with
+`https://github.com/pensieve-io/plugins`.
+
+#### Cursor and Grok products
+
+One package cannot serve the whole family, because the products do not share a
+plugin system. What each takes, from xAI's documentation and from probes of
+Cursor 3.32.10 ([client probes](docs/client-probes.md)):
+
+| Product | Tools (MCP) | Role skills | Automatic context | Saved conversations |
+| --- | --- | --- | --- | --- |
+| Cursor desktop | Yes | Yes | Yes | Prompts and replies |
+| Cursor cloud agents | Yes | Not verified | No | No |
+| Grok terminal agent | Yes | Yes, through the Claude Code plugin | No | No |
+| Grok Bot | Yes, as a custom MCP server | No | No | No |
+| Grok chat | Yes, as a custom connector | No | No | No |
+
+- **Cursor cloud agents** load only plugins installed for the account or team,
+  never a local folder, and a fresh machine has no browser to link hooks in.
+- **The Grok terminal agent** reads Claude Code plugins. Its hooks cannot add
+  context and its payloads differ, so this plugin's Claude Code hooks do
+  nothing there.
+- **Grok Bot** and **Grok chat** have no plugin hooks. Grok Bot's "inference
+  hooks" are an Enterprise admin's allow-or-deny webhook, not a plugin surface.
+
+Cursor desktop's hooks were probed directly. The other rows are read from
+documentation.
+
 ### Desktop and workspace clients
 
 **Claude web, Desktop and Cowork** (paid plans with plugins enabled):

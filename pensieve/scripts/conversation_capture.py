@@ -634,7 +634,8 @@ def unavailable(outcome: str) -> dict:
 def upload(batch: dict, key: str, endpoint: str, timeout: float) -> dict | str:
     endpoint = checked_endpoint(endpoint)
     deadline = time.monotonic() + timeout
-    compatibility = check(endpoint, "upload", min(0.25, timeout / 2))
+    client = json.loads(batch["body"])["client"]
+    compatibility = check(endpoint, "upload", client, min(0.25, timeout / 2))
     if compatibility == "unavailable":
         return unavailable("network_error")
     if compatibility != "compatible":

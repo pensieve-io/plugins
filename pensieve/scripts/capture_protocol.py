@@ -20,14 +20,14 @@ class NoRedirects(HTTPRedirectHandler):
         return None
 
 
-def compatible(value: object, service: str) -> bool:
+def compatible(value: object, service: str, client: str) -> bool:
     return (
         isinstance(value, dict)
         and type(value.get("protocol_version")) is int
         and value["protocol_version"] == VERSION
         and value.get("service") == service
         and isinstance(value.get("clients"), list)
-        and all(client in value["clients"] for client in ("codex", "claude"))
+        and client in value["clients"]
         and all(
             type(value.get(name)) is int and value[name] >= bound
             for name, bound in (
@@ -39,9 +39,12 @@ def compatible(value: object, service: str) -> bool:
     )
 
 
-def check(endpoint: str, service: str, timeout: float, *, fresh=False) -> str:
-    """Caller validates its fixed service URL or loopback before reaching here."""
-    cached = _cache.get((endpoint, service))
+def check(endpoint: str, service: str, client: str, timeout: float, *, fresh=False) -> str:
+    """Whether the service speaks this helper's protocol and accepts its client.
+
+    Caller validates its fixed service URL or loopback before reaching here.
+    """
+    cached = _cache.get((endpoint, service, client))
     if not fresh and cached and cached[0] > time.monotonic():
         return cached[1]
     status = "unavailable"
@@ -55,7 +58,7 @@ def check(endpoint: str, service: str, timeout: float, *, fresh=False) -> str:
             raw = response.read(4097)
             status = (
                 "compatible"
-                if len(raw) <= 4096 and compatible(json.loads(raw), service)
+                if len(raw) <= 4096 and compatible(json.loads(raw), service, client)
                 else "incompatible"
             )
     except HTTPError as error:
@@ -68,5 +71,5 @@ def check(endpoint: str, service: str, timeout: float, *, fresh=False) -> str:
     # including failures; a new process checks again on the next hook.
     if len(_cache) >= 16:
         _cache.clear()
-    _cache[(endpoint, service)] = (time.monotonic() + 30, status)
+    _cache[(endpoint, service, client)] = (time.monotonic() + 30, status)
     return status

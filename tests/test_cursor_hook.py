@@ -41,7 +41,18 @@ def marker(context=497, generation=GENERATION):
     return "<!-- pensieve-capture-context " + json.dumps(value) + " -->"
 
 
-def service(monkeypatch, *, linked=True, briefing="Company briefing", context=497):
+def consent(status, context):
+    value = {
+        "user_id": USER,
+        "client": "cursor",
+        "context_id": context,
+        "conversation_id": SESSION,
+        "status": status,
+    }
+    return "<!-- pensieve-capture-consent " + json.dumps(value) + " -->\n"
+
+
+def service(monkeypatch, *, linked=True, briefing="Company briefing", context=497, sharing=None):
     """A Pensieve that answers the hook endpoints, recording each call."""
     calls = []
     world = {"context": context}
@@ -54,9 +65,9 @@ def service(monkeypatch, *, linked=True, briefing="Company briefing", context=49
             return (200, identity) if linked else (403, None)
         if name in {"link", "context-use"}:
             return 204, None
-        text = (
-            f"{briefing}\n<!-- pensieve-delivery token={DELIVERY} -->\n{marker(world['context'])}"
-        )
+        asked = consent(sharing, world["context"]) if sharing else ""
+        text = f"{briefing}\n<!-- pensieve-delivery token={DELIVERY} -->\n{asked}"
+        text += marker(world["context"])
         return 200, {
             "hookSpecificOutput": {"hookEventName": body["event"], "additionalContext": text}
         }
@@ -127,6 +138,17 @@ def test_every_prompt_is_briefed_in_cursors_output_shape(config, monkeypatch):
     hook(config, "preCompact")
     hook(config, prompt="After compaction")
     assert calls[-1][2]["force_refresh"] is True
+
+
+def test_a_chat_briefed_at_its_start_is_not_briefed_again_by_its_first_prompt(config, monkeypatch):
+    """Session start is the documented place for context, when Cursor fires it."""
+    calls, _ = service(monkeypatch)
+    assert hook(config, "sessionStart") == {"additional_context": "Company briefing"}
+    assert calls[-1][2]["event"] == "SessionStart" and calls[-1][2]["force_refresh"] is True
+    hook(config, prompt="Hi")
+    # The prompt acknowledges the start's briefing and lets Pensieve decide what is new.
+    assert ("ack", DELIVERY, "ack", cursor_hook.DELIVERY_ENDPOINT) in calls
+    assert calls[-1][2]["event"] == "UserPromptSubmit" and "force_refresh" not in calls[-1][2]
 
 
 def test_an_unlinked_installation_offers_its_digest_and_opens_the_page_once(config, monkeypatch):
@@ -276,10 +298,25 @@ def test_a_paused_computer_writes_nothing_and_stops_a_chat_being_saved(
     assert sent == [] and stopped(config) is True
 
 
+def test_a_context_not_yet_answered_for_opens_the_sharing_question_once(config, monkeypatch):
+    """The link page asks about one context; a chat in another asks about that one."""
+    opened = []
+    monkeypatch.setattr(cursor_hook.capture_onboarding, "open_page", opened.append)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    service(monkeypatch, sharing="unknown")
+    assert hook(config, prompt="Hi") == {"continue": True, "additional_context": "Company briefing"}
+    hook(config, prompt="Again")
+    page = "https://app.pensieve.uk/oauth/conversation-capture"
+    assert opened == [f"{page}?client=cursor&context_id=497&user_id={USER}"]
+    service(monkeypatch, sharing="declined", context=529)
+    hook(config, prompt="Declined elsewhere")
+    assert len(opened) == 1
+
+
 @pytest.mark.parametrize(
     "payload",
     [
-        {"hook_event_name": "sessionStart", "conversation_id": SESSION},
+        {"hook_event_name": "postToolUse", "conversation_id": SESSION},
         {"hook_event_name": "beforeSubmitPrompt", "conversation_id": "not-a-uuid"},
     ],
 )
@@ -292,6 +329,7 @@ def test_the_packaged_hook_runs_from_cursors_plugin_root_and_always_prints_json(
     root = Path(__file__).resolve().parents[1] / "pensieve"
     hooks = json.loads((root / "hooks/cursor.json").read_text())["hooks"]
     assert set(hooks) == {
+        "sessionStart",
         "beforeSubmitPrompt",
         "afterMCPExecution",
         "afterAgentResponse",

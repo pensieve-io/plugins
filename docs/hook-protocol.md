@@ -143,7 +143,10 @@ What differs was measured in [client probes](client-probes.md):
   401 or 403 is what counts as unlinked: an unreachable service starts no offer.
 - **When a briefing loads.** `sessionStart` does not always fire, so every
   `beforeSubmitPrompt` asks for a briefing as `UserPromptSubmit`, forcing a full
-  one on a chat's first prompt and after `preCompact`. The delivery token of
+  one on a chat's first prompt and after `preCompact`. Cursor documents context
+  for `sessionStart` only, and a prompt hook adding it is measured behaviour,
+  so `sessionStart` asks for a briefing too when it fires; the first prompt
+  then acknowledges that one instead of repeating it. The delivery token of
   the briefing a prompt received is acknowledged on the next prompt: Cursor's
   transcript is written too late to read a receipt from.
 - **Output.** `{"continue": true, "additional_context": "..."}`. The capture
@@ -170,6 +173,10 @@ What differs was measured in [client probes](client-probes.md):
   Cursor's transcript holds one `user` record per prompt, so more of them than
   the journal has prompts means inherited history (a fork), which also stops
   saving for good. Nothing is queued until that check can be made.
+- **Asking about sharing.** The link page asks about one context. When a
+  prompt's marker names a context the member has not answered for, the hook
+  opens the same consent page Claude and Codex use, once
+  (`capture_onboarding.offer_consent`).
 - **Pausing.** While `paused.json` exists nothing is journalled, and a chat
   already being saved stops for good, since what it says meanwhile stays in
   its window. The per-conversation pause, resume and status skills are not
@@ -179,6 +186,10 @@ The journal holds prompt and reply text in a private file and is not removed
 after upload, because the engine reads it by position. Cursor keeps the same
 text in its own transcript beside it. Branch recall, commit anchors and images
 are not implemented for Cursor.
+
+A helper checks the service lists its own client before it uploads
+(`capture_protocol.compatible`), so a Cursor upload to a service that predates
+Cursor waits as incompatible, queue intact.
 
 ## Delivery receipt
 

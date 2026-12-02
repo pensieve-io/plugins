@@ -9,13 +9,12 @@ happen in the context's connector settings.
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from capture_adapters import parse_marker
+from capture_adapters import marker_from_text, parse_marker
 from capture_config import (
     MAX_CONFIG_BYTES,
     key_for,
@@ -25,7 +24,6 @@ from capture_config import (
 )
 from context_receipt import accepted_contexts, compaction_boundary, json_object, transcript_tail
 
-CONSENT_MARKER = re.compile(r"<!-- pensieve-capture-consent (\{[^\r\n]*?\}) -->")
 CONSENT_PAGE = "https://app.pensieve.uk/oauth/conversation-capture"
 OFFER_INTERVAL_SECONDS = 600
 
@@ -61,29 +59,15 @@ def sharing_enabled(path: object, client: str, session: str) -> bool:
 
 def current_offer(path: object, client: str, session: str) -> dict | None:
     found = latest_attribution(path, client, session)
-    if found is None:
-        return None
-    marker, content = found
     # The newest native attribution wins, including a cleared context.
-    if marker["context_id"] is None:
+    return consent_offer(found[1], client, session) if found else None
+
+
+def consent_offer(content: str, client: str, session: str) -> dict | None:
+    """One hook's marker with the sharing choice stated beside it, if it names a context."""
+    marker = marker_from_text(content, client, session)
+    if marker is None or marker["context_id"] is None or marker["consent"] is None:
         return None
-    consents = CONSENT_MARKER.findall(content)
-    if len(consents) != 1:
-        return None
-    try:
-        consent = json.loads(consents[0])
-    except (ValueError, TypeError):
-        return None
-    if (
-        not isinstance(consent, dict)
-        or any(
-            consent.get(k) != marker[k]
-            for k in ("user_id", "client", "context_id", "conversation_id")
-        )
-        or consent.get("status") not in {"approved", "declined", "unknown"}
-    ):
-        return None
-    marker = dict(marker, consent=consent["status"])
     return marker
 
 
@@ -99,10 +83,14 @@ def open_page(url: str) -> None:
 
 
 def offer_connection(payload: dict, client: str, session: str, config: Path, configured: dict):
-    if sys.platform != "darwin":
-        return
     offer = current_offer(payload.get("transcript_path"), client, session)
-    if offer is None or offer["consent"] != "unknown":
+    if offer is not None:
+        offer_consent(offer, client, session, config, configured)
+
+
+def offer_consent(offer: dict, client: str, session: str, config: Path, configured: dict):
+    """Open the sharing question for a context the member has not answered for."""
+    if sys.platform != "darwin" or offer["consent"] != "unknown":
         return
     owner, context = offer["user_id"], offer["context_id"]
     # Only a connected helper can record a choice; connecting is MCP's job.

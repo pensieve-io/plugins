@@ -46,7 +46,8 @@ def test_incompatible_service_preserves_exact_outbox_then_recovers(tmp_path, mon
             if problem == "version":
                 value["protocol_version"] = 99
             if problem == "client":
-                value["clients"] = ["codex"]
+                # A service that does not take this helper's own client.
+                value["clients"] = ["claude"]
             if problem == "limit":
                 value["max_events"] = 1
             raw = (
