@@ -21,7 +21,7 @@ another route.
 
 Tell the user to send the command on its own, exactly as `/pensieve:status` in
 Claude Code or `$pensieve:status` in Codex. If they already did, tell them the
-Pensieve hooks are not running here, so you cannot tell them whether this
-conversation is saved, and that transcript sharing for this context is shown in
+Pensieve hooks are not running here, so you cannot tell them whether the plugin
+is set up or this conversation saved, and that transcript sharing for this context is shown in
 Pensieve under Data → Connectors. Do nothing else: you must not read or edit
 Pensieve's local files to work it out.

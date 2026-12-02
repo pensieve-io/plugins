@@ -485,8 +485,14 @@ saved anyway (sharing off, stopped earlier, or paused on the machine), so
 nothing. Its reply is a title, `Pensieve status`, then one `Name: value` line
 per fact. Three setup lines lead, so it also serves as the last step of setup:
 `Hooks` (always `running`, since the reply is the hook's own), `Signed in`
-(`yes`, or `no` with the host's sign-in) and `Company context` (whether the
-briefing hook delivered a briefing to this conversation). Then `Saving` (`on`, `off`, `not yet` or
+(`yes` once a hook has connected with the member's sign-in, else
+`not confirmed yet` with what to try: the hooks cannot see the host's sign-in
+itself, and an older setup that still saves reads this way too) and
+`Company context` (`loaded` once the briefing hook has delivered a briefing to
+this conversation for that account, read from `briefed_user_id` in the
+briefing state and not from `needs_refresh`, which is set whenever a request
+is in flight, as it is when Codex answers this command). Then `Saving` (`on`,
+`off`, `not yet` or
 `paused for this conversation`), then only those that apply: `Reason` (paused
 on this machine, no company used yet, a second company, stopped earlier, sharing
 off, or the service holding or refusing uploads), `Held` (turns kept on the

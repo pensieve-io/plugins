@@ -189,8 +189,9 @@ the reply you read confirms what was done.
 
 `/pensieve:status` or `$pensieve:status` says whether the plugin's hooks are
 running, whether it is signed in and whether company context was loaded into
-this conversation: send it as the last step of setup. It also says whether this conversation is
-being saved, to which context, when it last saved and, if it is not, why. A
+this conversation: send it as the last step of setup. It also says whether
+this conversation is being saved, to which context, when it last saved and, if
+it is not, why. A
 member of several contexts sees `not yet` until the conversation uses one. Once
 something is saved it also gives the link to the saved transcript.
 

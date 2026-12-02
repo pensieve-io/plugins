@@ -1420,9 +1420,10 @@ def command_answer(payload: dict, client: str, reason: str) -> dict:
 def conversation_status(
     payload: dict, client: str, session: str, config: Path, state_root: Path
 ) -> dict:
-    """Tell the member whether this conversation is being saved, in the model's place.
+    """Tell the member whether the plugin is set up and this conversation saved.
 
-    Local state only: the transcript's newest marker and the spool are read,
+    Answered in the model's place, from local state only: the installation's
+    profile, the briefing state, the transcript's newest marker and the spool are read,
     nothing is scanned, changed or sent, so the times are those of the last
     capture hook. A failure raises, and the prompt reaches the model as the
     skill, whose text says the status was not read.
@@ -1444,13 +1445,19 @@ def conversation_status(
         saving = "not yet"
     else:
         saving = "off" if unsaved else "on"
-    lines = {**setup_lines(config, client, session), "Saving": saving}
+    from context_briefing import read_state, state_path
+
+    try:
+        briefing = read_state(state_path(config, client, session))
+    except (OSError, ValueError):
+        briefing = {}
+    lines = {**setup_lines(config, client, briefing), "Saving": saving}
     if unsaved:
         lines["Reason"] = unsaved
     if paused:
         lines["Resume"] = ("/" if client == "claude" else "$") + "pensieve:resume"
     if segments:
-        lines["Context"] = context_label(config, client, session, segments[-1]["context"])
+        lines["Context"] = context_label(briefing, segments[-1]["context"])
     if saved:
         newest_save = datetime.fromisoformat(max(s["last_saved_at"] for s in saved))
         lines["Last saved"] = newest_save.strftime("%Y-%m-%d %H:%M UTC")
@@ -1479,55 +1486,33 @@ def conversation_status(
     return command_answer(payload, client, f"{title}\n{'─' * len(title)}\n{rows}")
 
 
-def setup_lines(config: Path, client: str, session: str) -> dict:
+def setup_lines(config: Path, client: str, briefing: dict) -> dict:
     """Whether the plugin is set up here: its hooks, its sign-in and the briefing.
 
     The three things a member cannot otherwise see, and the last step of setup.
-    Local files only, like the rest of the answer. The hooks line is constant:
-    this reply is the hook's own, so a member reading it has hooks that run.
+    The hooks line is constant: this reply is the hook's own, so a member
+    reading it has hooks that run. The sign-in is known only once a hook has
+    connected with it, so its absence is "not confirmed", never "no".
     """
-    from capture_config import load_config
-    from context_briefing import read_state, state_path
-    from plugin_connection import connected_profile, installation_proof
+    from plugin_connection import SIGN_IN, paired_profile
 
-    try:
-        proof = installation_proof(config, client)
-        profiles = load_config(config, client)["profiles"] if proof else []
-        signed_in = proof is not None and connected_profile(profiles, client, proof) is not None
-    except (OSError, ValueError):
-        signed_in = False
-    try:
-        briefing = read_state(state_path(config, client, session))
-    except (OSError, ValueError):
-        briefing = {}
-    # The briefing hook clears `needs_refresh` only once a briefing was delivered.
-    loaded = signed_in and "user_id" in briefing and briefing.get("needs_refresh") is not True
-    sign_in = (
-        "type /mcp and choose Connect next to Pensieve"
-        if client == "claude"
-        else "run `codex mcp login pensieve` in a terminal"
-    )
-    if loaded:
-        context = "loaded in this conversation"
-    elif signed_in:
-        context = "not loaded yet; send a message, then check again"
+    profile = paired_profile(config, client)
+    if profile is None:
+        signed_in = (
+            "not confirmed yet; ask your AI something about your company, then check again. "
+            f"If this stays, {SIGN_IN[client]}"
+        )
+        context = "not loaded; it loads once signed in"
+    elif briefing.get("briefed_user_id") == profile["user_id"]:
+        signed_in, context = "yes", "loaded in this conversation"
     else:
-        context = "not loaded; sign in first"
-    return {
-        "Hooks": "running",
-        "Signed in": "yes" if signed_in else f"no; {sign_in}, then start a new conversation",
-        "Company context": context,
-    }
+        signed_in, context = "yes", "not loaded yet; send a message, then check again"
+    return {"Hooks": "running", "Signed in": signed_in, "Company context": context}
 
 
-def context_label(config: Path, client: str, session: str, context: int) -> str:
+def context_label(briefing: dict, context: int) -> str:
     """`Name - id` when the briefing hook stored this context's name, else the id alone."""
-    from context_briefing import read_state, state_path
-
-    try:
-        named = read_state(state_path(config, client, session)).get("context")
-    except (OSError, ValueError):
-        named = None
+    named = briefing.get("context")
     if isinstance(named, dict) and named.get("id") == context:
         return f"{named.get('name')} - {context}"
     return str(context)

@@ -412,18 +412,18 @@ def test_a_conversation_pause_under_a_machine_pause_reads_nothing(tmp_path, monk
     assert calls == []  # Still paused for this conversation.
 
 
-def status_lines(client, path, cfg, root):
+SETUP_LINES = ["Hooks", "Signed in", "Company context"]
+
+
+def status_lines(client, path, cfg, root, setup=False):
+    """The status reply's saving lines, or with `setup` the three that lead it."""
     answer = command("status", client, path, cfg, root)
     assert answer["decision"] == "block"
     title, rule, *lines = answer["reason"].split("\n")
     assert title == "Pensieve status" and rule == "─" * len(title)
     lines = dict(line.split(": ", 1) for line in lines)
-    # The setup lines lead every answer; `test_status_leads_with_setup` reads them.
     assert list(lines)[:3] == SETUP_LINES
-    return {name: value for name, value in lines.items() if name not in SETUP_LINES}
-
-
-SETUP_LINES = ["Hooks", "Signed in", "Company context"]
+    return {name: value for name, value in lines.items() if (name in SETUP_LINES) == setup}
 
 
 @pytest.mark.parametrize("client", ["codex", "claude"])
@@ -433,31 +433,46 @@ def test_status_leads_with_setup(tmp_path, monkeypatch, client):
     import plugin_connection
 
     path, cfg, root, calls, run = setup(tmp_path, monkeypatch, client=client)
+    owner = "353e0b53-8178-4a3c-8d40-a07414144741"
+    other = "7a0a0f0e-6f0b-4f6e-9a57-3a3a6f1f2b11"
 
-    def setup_lines():
-        lines = command("status", client, path, cfg, root)["reason"].split("\n")[2:5]
-        return dict(line.split(": ", 1) for line in lines)
+    def lines():
+        return status_lines(client, path, cfg, root, setup=True)
 
-    sign_in = "/mcp" if client == "claude" else "codex mcp login pensieve"
-    lines = setup_lines()
-    assert lines["Hooks"] == "running"
-    assert lines["Signed in"].startswith("no; ") and sign_in in lines["Signed in"]
-    assert lines["Company context"] == "not loaded; sign in first"
+    # An older setup that still saves has a proof but no profile of its own:
+    # the sign-in is unknown, not absent.
+    proof = plugin_connection.installation_token(cfg, client)
+    unpaired = lines()
+    assert unpaired["Hooks"] == "running"
+    assert unpaired["Signed in"].startswith("not confirmed yet; ")
+    assert plugin_connection.SIGN_IN[client] in unpaired["Signed in"]
+    assert unpaired["Company context"] == "not loaded; it loads once signed in"
 
-    monkeypatch.setattr(plugin_connection, "installation_proof", lambda *args: "pcap_proof")
-    monkeypatch.setattr(plugin_connection, "connected_profile", lambda *args: {"user_id": "u"})
-    assert setup_lines() == {
+    paired = {
+        "user_id": owner,
+        "client": client,
+        "upload_key": proof,
+        "installation_id": owner,
+        "runtime": "",
+        "host_version": "",
+        "briefing_enabled": True,
+    }
+    save_private_json(cfg, {"version": 3, "profiles": [paired]})
+    waiting = {
         "Hooks": "running",
         "Signed in": "yes",
         "Company context": "not loaded yet; send a message, then check again",
     }
+    assert lines() == waiting
     state = context_briefing.state_path(cfg, client, SESSION)
     state.parent.mkdir(mode=0o700, exist_ok=True)
-    owner = "353e0b53-8178-4a3c-8d40-a07414144741"
-    save_private_json(state, {"user_id": owner, "needs_refresh": True})
-    assert setup_lines()["Company context"].startswith("not loaded yet")
-    save_private_json(state, {"user_id": owner})
-    assert setup_lines()["Company context"] == "loaded in this conversation"
+    # A briefing delivered to another account is not this one's.
+    save_private_json(state, {"user_id": owner, "briefed_user_id": other})
+    assert lines() == waiting
+    # Codex answers status while the briefing hook for the same prompt is in
+    # flight, which is when `needs_refresh` is set: it must not unsay a delivery.
+    save_private_json(state, {"user_id": owner, "briefed_user_id": owner, "needs_refresh": True})
+    assert lines() == {**waiting, "Company context": "loaded in this conversation"}
     assert calls == []  # Read from local files; nothing is sent.
 
 
