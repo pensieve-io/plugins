@@ -1,0 +1,14 @@
+{
+  "name": "pensieve",
+  "owner": {
+    "name": "Pensieve",
+    "url": "https://pensieve.uk"
+  },
+  "plugins": [
+    {
+      "name": "pensieve",
+      "source": "pensieve",
+      "description": "Company grounding, context loading and role skills from Pensieve"
+    }
+  ]
+}

@@ -78,6 +78,19 @@ def json_object(line: bytes) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
+def hook_payload(raw: bytes, limit: int) -> dict | None:
+    """A Claude or Codex hook's input, or None when it is not theirs to handle.
+
+    Cursor can run a Claude Code plugin's hooks beside its own plugin's, and
+    every payload Cursor sends carries `cursor_version` (`docs/client-probes.md`).
+    Handling one here would brief and save the same chat twice, once under the
+    wrong client. The environment is no test: a Claude Code session started
+    from Cursor's terminal inherits Cursor's variables.
+    """
+    payload = json_object(raw) if len(raw) <= limit else None
+    return None if payload is None or "cursor_version" in payload else payload
+
+
 def accepted_contexts(
     record: dict, session_id: str, codex_session_id: str | None, client: str
 ) -> list[str]:
@@ -290,7 +303,7 @@ def main() -> None:
     parser.add_argument("--endpoint", default=DELIVERY_ENDPOINT, type=checked_endpoint)
     args = parser.parse_args()
     data = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
-    if len(data) > MAX_INPUT_BYTES or not (payload := json_object(data)):
+    if not (payload := hook_payload(data, MAX_INPUT_BYTES)):
         print("{}")
         return
     print(json.dumps(run_hook(payload, args.client, args.endpoint)))

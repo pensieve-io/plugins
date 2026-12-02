@@ -1,5 +1,93 @@
 # Client hook probes
 
+## Cursor editor hooks and MCP — 1 December 2026
+
+`python3 scripts/probe_cursor_hooks.py` installs a local plugin whose hooks log
+their input, and a local MCP server that logs each request. Run against Cursor
+3.32.10 on macOS, in the editor's agent chat, with one `tools/call`.
+
+- **Events that fired from a plugin:** `sessionStart`, `beforeSubmitPrompt`,
+  `preToolUse`, `beforeMCPExecution`, `afterMCPExecution`, `postToolUse`,
+  `afterAgentResponse`, `stop` and `sessionEnd`. `sessionStart` fired on a new
+  chat and not in a chat opened before the plugin's MCP server was reachable.
+- **Context injection:** the model received `additional_context` from both
+  `sessionStart` and `postToolUse` and repeated both markers. This run's
+  `beforeSubmitPrompt` hook answered only `{"continue": true}`, so it did not
+  test a per-prompt context; the second run below did.
+- **Identifiers on hooks:** every event carries `conversation_id` (equal to
+  `session_id`) and, from the first prompt, a `generation_id` for the turn;
+  `sessionStart` has an empty `generation_id`. Tool events carry a
+  `tool_use_id`. `preToolUse` and `postToolUse` name the tool `MCP:<tool>`;
+  the MCP events name it bare, with `mcp_server_name` and `url`.
+- **Identifiers on the MCP request: none shared.** `tools/call` carried
+  `_meta: {"progressToken": 2}` and the headers `User-Agent: Cursor/3.32.10
+  (darwin arm64)`, `mcp-protocol-version` and `sec-fetch-mode`; `initialize`
+  named the client `cursor-vscode`. No conversation, generation or tool-use id
+  reaches the server, so a hook's claim on a call cannot be matched to that
+  call's request. Claude's tool-claim pairing does not carry over.
+- **Environment:** `CURSOR_PLUGIN_ROOT`, `CURSOR_PROJECT_DIR`,
+  `CURSOR_USER_EMAIL`, `CURSOR_VERSION`, and also `CLAUDE_PLUGIN_ROOT` and
+  `CLAUDE_PROJECT_DIR`. Hooks run from the plugin directory, except `stop`,
+  which runs from the workspace root.
+- **Turn content without the transcript:** `beforeSubmitPrompt` carries
+  `prompt` and `attachments`; `afterAgentResponse` carries the assistant's
+  final `text`; `postToolUse` carries `tool_input` and `tool_output`.
+- **Transcript:** `transcript_path` is
+  `~/.cursor/projects/<workspace>/agent-transcripts/<conversation>/<conversation>.jsonl`.
+  Records are `{"role", "message": {"content": [...]}}` with `text` parts and
+  tool parts (`name`, `input.toolName`, `input.arguments`), then a closing
+  `{"type", "status"}` record. The user's text arrives wrapped in
+  `<timestamp>` and `<user_query>` tags.
+
+### Second run — 2 December 2026
+
+The same probe, with a prompt hook that answers `additional_context`, an
+interrupted reply, a window reload and a forked chat. Cursor 3.32.10.
+
+- **A plugin's `beforeSubmitPrompt` can add context.** It answered
+  `{"continue": true, "additional_context": ...}` and the model repeated the
+  marker, describing it as a system reminder before the user's message. So a
+  briefing and a capture marker can arrive on every prompt, as they do in
+  Claude and Codex.
+- **`sessionStart` is not dependable.** A chat used after a window reload sent
+  three prompts with no `sessionStart`; only the fork fired one.
+- **Turn order:** `afterAgentResponse` fires about 30 ms before `stop`. A
+  reply the member interrupts sends `stop` with `status: "aborted"` and no
+  `afterAgentResponse`; a finished one sends `status: "completed"`.
+- **A reload keeps `conversation_id`** and fires no session event.
+- **A fork gets a new `conversation_id`** and a `sessionStart`. Its transcript
+  file opens with a copy of the parent's history.
+- **What a hook can report about a tool call:** `preToolUse` and
+  `beforeMCPExecution` both carry `conversation_id`, `tool_name` and
+  `tool_input`, so a hook knows which context a chat's Pensieve call names
+  even though the MCP request does not name the chat.
+- **Telling Cursor from Claude Code:** every payload carries `cursor_version`.
+  The environment also has `CURSOR_VERSION`, but a Claude Code session started
+  from Cursor's terminal may inherit that, so the payload is the test.
+
+### Third run — 2 December 2026
+
+A new chat with two prompts, then a fork of it, recording the size of Cursor's
+transcript at each hook.
+
+- **No transcript at a chat's first prompt.** `transcript_path` was null at
+  `sessionStart` and at the first `beforeSubmitPrompt`, for the new chat and
+  for the fork alike. No payload field tells them apart.
+- **The transcript is complete by the reply.** At the first turn's
+  `afterAgentResponse` and `stop` it held that turn (277 bytes) in the new
+  chat, and the parent's two turns plus the new one (749 bytes) in the fork.
+- **One `user` record per prompt**, including a prompt whose reply was
+  interrupted; tool calls and results sit in `assistant` records.
+- `sessionStart` fired for both chats here.
+
+Not covered by any run: project hooks (`.cursor/hooks.json`), whether Cursor
+runs a Claude Code plugin's hooks, and whether an agent passes an identifier it
+is asked to carry. The chat ran outside the probe workspace and never received
+the `sessionStart` instruction.
+
+Not covered: the terminal agent, cloud agents, Grok Bot, an OAuth-protected
+server, hook trust prompts on a Marketplace install, and compaction.
+
 ## Codex startup definitions regression — 11 November 2026
 
 Codex can persist a developer `response_item` of type `additional_tools` before

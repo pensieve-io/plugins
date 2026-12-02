@@ -15,7 +15,7 @@ from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".config/pensieve/capture.json"
 MAX_CONFIG_BYTES = 65536
-CLIENTS = {"codex", "claude"}
+CLIENTS = {"codex", "claude", "cursor"}
 
 
 class ReconnectRequired(ValueError):

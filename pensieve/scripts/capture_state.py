@@ -275,6 +275,10 @@ def apply_item(
 ):
     if state.get("capture_stopped"):
         return
+    if item["kind"] == "unproven_history":
+        # The chat holds turns from before its journal (`cursor_hook.py`).
+        discard_conversation(db, state, "unproven_history")
+        return
     if item["kind"] == "context_use":
         # Marker contexts are recorded below.
         record_context_use(db, state, item["context_id"])

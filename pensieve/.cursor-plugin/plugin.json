@@ -1,0 +1,17 @@
+{
+  "name": "pensieve",
+  "description": "Company grounding, context loading and role skills from Pensieve",
+  "author": {
+    "name": "Pensieve",
+    "url": "https://pensieve.uk"
+  },
+  "homepage": "https://docs.pensieve.uk/mcp-server/clients",
+  "repository": "https://github.com/pensieve-io/plugins",
+  "skills": [
+    "./skills/chief-of-staff",
+    "./skills/head-of-growth",
+    "./skills/head-of-product"
+  ],
+  "mcpServers": "./cursor.mcp.json",
+  "hooks": "./hooks/cursor.json"
+}

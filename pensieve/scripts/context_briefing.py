@@ -32,7 +32,7 @@ from context_receipt import (
     MAX_INPUT_BYTES,
     conversation_id,
     fallback_primer,
-    json_object,
+    hook_payload,
     latest_receipt,
     send_receipt,
 )
@@ -57,6 +57,11 @@ BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
 # OAuth then pairs it. Cloud sessions' connectors never send the plugin header.
 CLAIM_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-claim"
+# Cursor can pair neither by header nor by tool call, so its hook offers its
+# proof here and the member accepts it in the browser (`cursor_hook.py`).
+LINK_ENDPOINT = "https://mcp.pensieve.uk/hooks/link"
+# Cursor's MCP requests name no chat, so its hook reports the company a chat used.
+CONTEXT_USE_ENDPOINT = "https://mcp.pensieve.uk/hooks/context-use"
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -76,6 +81,8 @@ def checked_endpoint(value: str) -> str:
         BRIEFING_ENDPOINT,
         BINDING_ENDPOINT,
         CLAIM_ENDPOINT,
+        LINK_ENDPOINT,
+        CONTEXT_USE_ENDPOINT,
         CONNECTION_ENDPOINT,
         RECALL_ENDPOINT,
         MARKER_ENDPOINT,
@@ -101,6 +108,8 @@ def checked_endpoint(value: str) -> str:
             "/hooks/briefing",
             "/hooks/tool-binding",
             "/hooks/tool-claim",
+            "/hooks/link",
+            "/hooks/context-use",
             "/hooks/connection",
             "/hooks/recall",
             "/hooks/marker",
@@ -333,7 +342,7 @@ def main() -> None:
     parser.add_argument("--connection-endpoint", type=checked_endpoint, default=CONNECTION_ENDPOINT)
     args = parser.parse_args()
     raw = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
-    payload = json_object(raw) if len(raw) <= MAX_INPUT_BYTES else None
+    payload = hook_payload(raw, MAX_INPUT_BYTES)
     if payload is None:
         print("{}")
         return
