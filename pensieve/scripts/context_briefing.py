@@ -160,11 +160,16 @@ def read_state(path: Path) -> dict:
 
 
 PLUGIN_TOOL_PREFIX = "mcp__plugin_pensieve_pensieve__"
-# The plugin, the hosted connector (named by display name or hostname), and
-# a server added as `pensieve`. Only the plugin supplies native provenance.
+# The plugin, the hosted connector, and a server added as `pensieve`. A host
+# names the connector by its display name, with a `claude_ai_` prefix or bare
+# (seen in Claude Code cloud on 2 December 2026), or by its hostname.
+# An unlisted name is never bound, so a cloud session using it never pairs.
+# Only the plugin supplies native provenance. The `PreToolUse` matcher in
+# `hooks/hooks.json` is this list as a pattern; a package test holds them equal.
 BOUND_TOOL_PREFIXES = (
     PLUGIN_TOOL_PREFIX,
     "mcp__claude_ai_Pensieve__",
+    "mcp__Pensieve__",
     "mcp__mcp_pensieve_uk__",
     "mcp__pensieve__",
 )

@@ -65,8 +65,12 @@ Claude ordinary calls provide a tool-use ID but no conversation ID. A synchronou
 resolves that exact ID from `_meta["claudecode/toolUseId"]`. Missing bindings
 never reuse another conversation's transport. The hook matches the plugin's own
 `mcp__plugin_pensieve_pensieve__*` tools, checking native plugin provenance when
-the host supplies it, the claude.ai connector's `mcp__claude_ai_Pensieve__*`
-or hostname-based `mcp__mcp_pensieve_uk__*` tools and a server added by hand as `pensieve` (`mcp__pensieve__*`). A binding is
+the host supplies it, the claude.ai connector's `mcp__claude_ai_Pensieve__*`,
+bare `mcp__Pensieve__*` (Claude Code cloud) or hostname-based
+`mcp__mcp_pensieve_uk__*` tools and a server added by hand as `pensieve`
+(`mcp__pensieve__*`). The matcher in `hooks/hooks.json` and the helper's
+`BOUND_TOOL_PREFIXES` name the same servers; a connector under any other name
+is never bound, so a cloud session using it never pairs. A binding is
 correlation only: the server still authenticates each call's OAuth account. With
 a credential, expected failures deny the call. Codex supplies `_meta.threadId`
 directly and needs no per-tool binding request.

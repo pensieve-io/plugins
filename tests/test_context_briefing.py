@@ -172,6 +172,9 @@ def test_claude_binding_registers_exact_call_before_tool_runs(setup):
         # must carry the conversation too, whatever provenance it reports.
         ("mcp__claude_ai_Pensieve__search", {"name": "claude.ai Pensieve"}, True),
         ("mcp__claude_ai_Pensieve__search", None, True),
+        # Claude Code cloud names the connector by its bare display name.
+        ("mcp__Pensieve__search", None, True),
+        ("mcp__Pensieve_test__search", None, False),
         ("mcp__mcp_pensieve_uk__list_contexts", None, True),
         ("mcp__mcp_pensieve_uk_test__list_contexts", None, False),
         # A server added by hand under the plugin's own name.
@@ -465,7 +468,11 @@ def test_a_422_is_retried_once_and_only_within_the_hook_budget(setup, monkeypatc
 
 @pytest.mark.parametrize(
     "tool_name",
-    ["mcp__plugin_pensieve_pensieve__list_contexts", "mcp__mcp_pensieve_uk__list_contexts"],
+    [
+        "mcp__plugin_pensieve_pensieve__list_contexts",
+        "mcp__mcp_pensieve_uk__list_contexts",
+        "mcp__Pensieve__search",
+    ],
 )
 @pytest.mark.parametrize("claimed", [204, 409, "unavailable"])
 def test_an_unpaired_claude_call_claims_its_tool_use_id_and_is_never_blocked(

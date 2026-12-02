@@ -128,10 +128,17 @@ def test_host_adapters_use_command_briefing_and_preserve_capture(client, filenam
         assert "conversation_capture.py" in scripts[1]
         assert all("context_receipt.py" not in command for command in scripts)
     if client == "claude":
-        assert len(hooks["PreToolUse"]) == 1
-        assert hooks["PreToolUse"][0]["matcher"] == (
-            "^mcp__(plugin_pensieve_pensieve|claude_ai_Pensieve|mcp_pensieve_uk|pensieve)__.*$"
-        )
+        import context_briefing
+
+        # The host runs the hook only for a matched name and the helper binds
+        # only a listed one, so a name in one and not the other is never bound.
+        servers = [
+            prefix[len("mcp__") : -len("__")] for prefix in context_briefing.BOUND_TOOL_PREFIXES
+        ]
+        [binding] = hooks["PreToolUse"]
+        assert binding["matcher"] == "^mcp__(" + "|".join(servers) + ")__.*$"
+        assert re.fullmatch(binding["matcher"], "mcp__Pensieve__search")
+        assert not re.fullmatch(binding["matcher"], "mcp__pensieve-dev__search")
     # Anchors watch the shell tool only, which both hosts name `Bash`.
     assert len(hooks["PostToolUse"]) == 1
     assert hooks["PostToolUse"][0]["matcher"] == "^Bash$"
