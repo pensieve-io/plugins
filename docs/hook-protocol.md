@@ -191,6 +191,16 @@ delivery receipts remain receipt-only. Every upload checks live membership,
 client, enabled consent generation and key revocation. Registration grants no
 sharing choice. See the capture guide for migration and reconnect boundaries.
 
+A capture hook reads the host transcript into the conversation's private spool
+and returns. It does not upload: it starts `conversation_capture.py --drain
+<session>` in a session of its own, which sends that spool and then retries
+other waiting ones, for up to 30 seconds (`DRAIN_SECONDS`). The spool is the
+queue, so a drain that is killed or finds a spool busy loses nothing and the
+next hook starts another. Two exceptions upload in the hook: `SessionEnd`,
+because a cloud session's machine may end with it, and a host where no process
+can be started. A prompt's notice about failing uploads therefore reads what
+earlier drains recorded.
+
 At every `UserPromptSubmit`, including an unchanged briefing, the service emits
 one terminal, non-secret marker in accepted hook context:
 

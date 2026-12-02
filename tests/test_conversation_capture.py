@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import stat
+import sys
 import threading
 import time
 import uuid
@@ -21,6 +22,8 @@ import conversation_capture as capture
 import pytest
 
 SESSION = "923bbd76-d864-4b8f-b252-c2b7c3692492"
+# The suite runs drains in place (`conftest.inline_drain`); these start a real one.
+ORIGINAL_START_DRAIN = capture.start_drain
 OWNER = "353e0b53-8178-4a3c-8d40-a07414144741"
 OTHER_OWNER = "173e0b53-8178-4a3c-8d40-a07414144741"
 KEY = "synthetic-upload-key-owner-one"
@@ -603,6 +606,23 @@ def test_hosted_receipt_latency_does_not_stall_later_turns(tmp_path, monkeypatch
             "resumed",
             "resumed",
         ]
+        # A real drain: the hook returns before the slow receipt, and the
+        # process it started still delivers the turn after the hook is gone.
+        monkeypatch.setattr(capture, "start_drain", ORIGINAL_START_DRAIN)
+        append(path, user("detached"), hook_record(), assistant("detached"))
+        started = time.monotonic()
+        capture.run_hook(
+            {"session_id": SESSION, "hook_event_name": "Stop", "transcript_path": str(path)},
+            "codex",
+            cfg,
+            state,
+            f"http://127.0.0.1:{server.server_port}/hooks/conversations",
+        )
+        assert time.monotonic() - started < 0.9 and pending(state) > 0
+        waited = time.monotonic() + 10
+        while pending(state) and time.monotonic() < waited:
+            time.sleep(0.05)
+        assert pending(state) == 0 and len(accepted) == 3
     finally:
         server.shutdown()
         server.server_close()
@@ -3559,3 +3579,41 @@ def test_a_pasted_image_is_named_where_it_was_pasted(tmp_path, monkeypatch):
         )
     finally:
         db.close()
+
+
+def test_a_hook_queues_and_a_detached_drain_uploads(tmp_path, monkeypatch):
+    """The hook returns before anything is sent; the process it starts sends it."""
+    import subprocess
+
+    started = []
+
+    class Popen:
+        def __init__(self, command, **options):
+            started.append((command, options))
+
+    monkeypatch.setattr(capture, "start_drain", ORIGINAL_START_DRAIN)
+    monkeypatch.setattr(subprocess, "Popen", Popen)
+    path, cfg, root, calls, run = setup(tmp_path, monkeypatch)
+    append(path, user(), hook_record(), assistant())
+    run()
+    assert calls == []
+    command, options = started[-1]
+    assert options["start_new_session"] is True
+    assert command[-2:] == ["--drain", SESSION] and command[0] == sys.executable
+    monkeypatch.setattr(sys, "argv", command[1:])
+    capture.main()
+    assert len(calls) == 1
+
+
+def test_a_drain_that_cannot_start_uploads_in_the_hook(tmp_path, monkeypatch):
+    import subprocess
+
+    def refuse(*args, **kwargs):
+        raise OSError("no processes")
+
+    monkeypatch.setattr(capture, "start_drain", ORIGINAL_START_DRAIN)
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+    path, cfg, root, calls, run = setup(tmp_path, monkeypatch)
+    append(path, user(), hook_record(), assistant())
+    run()
+    assert len(calls) == 1

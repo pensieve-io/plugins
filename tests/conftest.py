@@ -11,6 +11,16 @@ def no_live_onboarding(monkeypatch):
     monkeypatch.setattr("capture_onboarding.open_page", lambda url: None)
 
 
+@pytest.fixture(autouse=True)
+def inline_drain(monkeypatch):
+    # A hook starts its upload in a detached process; fixtures run it in place
+    # so a test sees what was sent as soon as the hook returns.
+    import conversation_capture
+
+    monkeypatch.setattr(conversation_capture, "start_drain", conversation_capture.drain)
+    monkeypatch.setattr(conversation_capture, "DRAIN_SECONDS", 2)
+
+
 @pytest.fixture
 def isolated_git(monkeypatch, tmp_path):
     # The member's own git configuration (signing, hooks, templates) never applies.

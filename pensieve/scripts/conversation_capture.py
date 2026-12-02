@@ -16,6 +16,7 @@ import json
 import os
 import sqlite3
 import stat
+import subprocess
 import sys
 import time
 import uuid
@@ -79,6 +80,13 @@ MARKER_TIMEOUT_SECONDS = 1.0
 # Claude can run Stop before its final reply reaches the transcript, then write
 # it while the hook runs: about 0.1 s later on Claude Code 2.1.332.
 CLAUDE_STOP_WAIT_SECONDS = 0.75
+# How long one background drain may spend uploading. A hook has two or three
+# seconds in all; a drain is detached from it, so a backlog or a slow network
+# no longer has to fit a hook. Chosen, not derived.
+DRAIN_SECONDS = 30
+# A hook and a drain take turns on a conversation's spool. Each waits this long
+# for the other before leaving the work to the next hook.
+SPOOL_WAIT_SECONDS = 0.5
 
 
 def connect_state(root: Path, client: str, session: str) -> sqlite3.Connection:
@@ -1015,8 +1023,12 @@ def capture_session(
     allow_new_file=False,
     recover=False,
     proof_config=None,
+    send=True,
+    wait=0,
 ):
     """Resume one known spool, preserving its original ownership and identities.
+
+    Without ``send`` the spool is read and queued only: a drain uploads it.
 
     With ``proof_config``, a turn waiting on a marker (its briefing failed, or
     it is held for the first company) asks Pensieve for it with that config's
@@ -1026,7 +1038,7 @@ def capture_session(
     # A second hook must not append unverified parent events between subagent
     # observation and batch creation. Recovery uses this same nonblocking lock.
     with (
-        private_lock(state_root / f"{client}-{session}.lock"),
+        private_lock(state_root / f"{client}-{session}.lock", wait),
         closing(connect_state(state_root, client, session)) as db,
     ):
         db.execute("BEGIN IMMEDIATE")
@@ -1046,7 +1058,8 @@ def capture_session(
             # upload, because a paused conversation may never be resumed.
             save_state(db, state)
             db.commit()
-            flush(db, configured, client, session, endpoint, deadline)
+            if send:
+                flush(db, configured, client, session, endpoint, deadline)
             return None
         disabled = any(
             scope is not None and key_for(configured, scope[0], scope[1]) is None
@@ -1113,8 +1126,49 @@ def capture_session(
                 source_error = exc
         save_state(db, state)
         db.commit()
-        flush(db, configured, client, session, endpoint, deadline)
+        if send:
+            flush(db, configured, client, session, endpoint, deadline)
     return source_error
+
+
+def drain(client, session, config, state_root, endpoint):
+    """Upload what hooks queued: this conversation's spool, then other waiting ones.
+
+    Runs detached from the hook that started it (`start_drain`). The spools are
+    the queue, so a drain that is killed, or finds a spool busy, loses nothing:
+    the next hook starts another.
+    """
+    configured = profiles(config, client)
+    if not configured:
+        return
+    deadline = time.monotonic() + DRAIN_SECONDS
+    try:
+        with (
+            private_lock(state_root / f"{client}-{session}.lock", SPOOL_WAIT_SECONDS),
+            closing(connect_state(state_root, client, session)) as db,
+        ):
+            flush(db, configured, client, session, endpoint, deadline)
+    except (OSError, ValueError, sqlite3.DatabaseError):
+        pass  # Busy or damaged: other conversations still drain.
+    recover_sessions(client, session, configured, state_root, endpoint, deadline)
+
+
+def start_drain(client, session, config, state_root, endpoint):
+    """Start a drain that outlives this hook, in its own session so a host that
+    ends a hook's process group leaves it running."""
+    command = [sys.executable, str(Path(__file__).resolve()), "--client", client]
+    command += ["--config", str(config), "--state", str(state_root), "--endpoint", endpoint]
+    try:
+        subprocess.Popen(
+            [*command, "--drain", session],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        # No process to hand the work to: upload here, as far as the hook allows.
+        drain(client, session, config, state_root, endpoint)
 
 
 def recover_sessions(client, current, configured, state_root, endpoint, deadline):
@@ -1263,9 +1317,13 @@ def run_hook(
         configured,
         state_root,
         endpoint,
-        deadline - (0.6 if ordinary else 0),
+        deadline,
         allow_new_file=fresh,
         proof_config=config,
+        # A session's end may be the machine's too (a cloud session), so its
+        # hook still uploads what it can before the drain takes over.
+        send=not ordinary,
+        wait=min(SPOOL_WAIT_SECONDS, max(0.0, deadline - time.monotonic()) / 3),
     )
     notice = None
     # A failed scan prints nothing, so its notice waits for a prompt that can show it.
@@ -1274,8 +1332,8 @@ def run_hook(
             notice = conversation_notice(payload, client, session, state_root)
         except (OSError, ValueError, sqlite3.DatabaseError):
             pass  # A busy spool shows its notice on a later prompt.
-    if ordinary and configured:
-        recover_sessions(client, session, configured, state_root, endpoint, deadline)
+    if configured:
+        start_drain(client, session, config, state_root, endpoint)
     if source_error is not None:
         raise source_error
     return hook_output(event, notice)
@@ -1730,7 +1788,13 @@ def main() -> None:
         metavar="SESSION_ID",
         help="Read local saving status for one known conversation; no transcript text or network calls",
     )
+    parser.add_argument("--drain", metavar="SESSION_ID", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.drain is not None:
+        session = conversation_id(args.drain)
+        if session is not None:
+            drain(args.client, session, args.config, args.state, args.endpoint)
+        return
     if args.status is not None:
         session = conversation_id(args.status)
         if session is None:
@@ -1743,8 +1807,8 @@ def main() -> None:
         payload = hook_payload(raw, MAX_INPUT_BYTES)
         if payload is not None:
             result = run_hook(payload, args.client, args.config, args.state, args.endpoint)
-    except sqlite3.OperationalError:
-        # Concurrent hooks never wait on a lock; the next lifecycle hook retries.
+    except (sqlite3.OperationalError, BlockingIOError):
+        # A hook waits only briefly on a busy spool; the next lifecycle hook retries.
         print(
             "Pensieve capture deferred: local spool busy or full; pending events retained.",
             file=sys.stderr,

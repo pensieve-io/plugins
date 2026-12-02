@@ -157,7 +157,10 @@ def test_repeated_upload_failures_are_noticed_once(tmp_path, monkeypatch):
     monkeypatch.setattr(capture, "upload", lambda *a: capture.unavailable("network_error"))
     append(path, user(), hook_record(), assistant())
     run()
-    assert prompt(run) is None  # Two failures so far.
+    # A prompt's notice reads what earlier drains recorded: its own upload
+    # starts as the hook returns.
+    assert prompt(run) is None  # One failure recorded so far.
+    assert prompt(run) is None  # Two.
     notice = prompt(run)
     assert "uploads failed" in notice
     assert prompt(run) is None
