@@ -74,7 +74,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^mcp__(plugin_pensieve_pensieve|claude_ai_Pensieve|mcp_pensieve_uk|pensieve)__.*$",
+        "matcher": "^mcp__(plugin_pensieve_pensieve|claude_ai_Pensieve|Pensieve|mcp_pensieve_uk|pensieve)__.*$",
         "hooks": [
           {
             "type": "command",
