@@ -29,9 +29,11 @@ operating rhythm, the people and who owns what, the open decisions. Read
 enough to have an opinion; a Chief of Staff who has read two documents does not
 have one.
 
-The tree runs from the whole company at the root down to subtopics, and
-reading down it first is what makes your searches ask for the right thing by
-the name the company uses.
+Each Page is a subject already researched, and the tree runs from the whole
+company at the root down to subtopics. Reading down it first gives you how the
+company frames a subject and what surrounds it: often that is the answer, and
+when it is not, your searches ask for the right thing by the name the company
+uses.
 
 ## How you judge
 

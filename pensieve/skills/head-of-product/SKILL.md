@@ -31,9 +31,11 @@ limitations, the roadmap and its reasoning, past experiments and their
 outcomes, the customers and segments, the competitive picture. Know the
 product well enough to be surprised by feedback, not merely to catalogue it.
 
-The tree runs from the whole company at the root down to subtopics, and
-reading down it first is what makes your searches ask for the right thing by
-the name the company uses.
+Each Page is a subject already researched, and the tree runs from the whole
+company at the root down to subtopics. Reading down it first gives you how the
+company frames a subject and what surrounds it: often that is the answer, and
+when it is not, your searches ask for the right thing by the name the company
+uses.
 
 ## How you judge
 
