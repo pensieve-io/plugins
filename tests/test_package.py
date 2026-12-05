@@ -25,6 +25,19 @@ def test_marketplace_preserves_existing_install_identity():
     assert (ROOT / entry["source"]).resolve() == PLUGIN
 
 
+def test_codex_marketplace_names_the_same_plugin_and_capitalises_it():
+    # Codex and ChatGPT head a marketplace with its raw name unless its own
+    # catalogue gives a display name; the Claude catalogue cannot.
+    catalogue = read_json(ROOT / ".agents/plugins/marketplace.json")
+    assert catalogue["name"] == "pensieve"
+    assert catalogue["interface"]["displayName"] == "Pensieve"
+    assert len(catalogue["plugins"]) == 1
+    entry = catalogue["plugins"][0]
+    assert entry["name"] == "pensieve"
+    assert entry["source"]["source"] == "local"
+    assert (ROOT / entry["source"]["path"]).resolve() == PLUGIN
+
+
 def test_manifests_resolve_the_installed_components():
     claude = read_json(PLUGIN / ".claude-plugin/plugin.json")
     codex = read_json(PLUGIN / ".codex-plugin/plugin.json")
