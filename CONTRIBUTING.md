@@ -53,8 +53,10 @@ roster current when adding or removing a skill.
 Use native host metadata. Codex's `interface` supplies artwork, descriptions,
 publisher details and starter prompts; Claude's manifest uses its own supported
 fields. Package tests verify that advertised artwork stays inside the plugin
-and is a real PNG. The existing Claude-compatible marketplace is also accepted
-by Codex and ChatGPT workspace import, so keep one catalogue.
+and is a real PNG. Codex and ChatGPT also accept the Claude-compatible
+marketplace, but head it with its raw name, `pensieve`. The Codex catalogue in
+`.agents/plugins/marketplace.json` exists only to give that heading a display
+name; a package test keeps its name and plugin the same as the Claude one.
 
 Artwork uses `assets/branding/logos/logo-fill-grey-rounded.png` from the
 application repository, copied unchanged to `pensieve/assets/icon.png`.

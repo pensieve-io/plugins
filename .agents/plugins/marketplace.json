@@ -1,0 +1,20 @@
+{
+  "name": "pensieve",
+  "interface": {
+    "displayName": "Pensieve"
+  },
+  "plugins": [
+    {
+      "name": "pensieve",
+      "source": {
+        "source": "local",
+        "path": "./pensieve"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
