@@ -214,7 +214,7 @@ loads it from the start; with several, a new conversation's briefing lists them
 and names the most recently used, until the agent opens one. A saved
 conversation goes to that context and stops saving if the agent uses a second.
 
-In Claude Code, a subagent does not receive its parent's briefing. When one
+In Claude Code and Codex, a subagent does not receive its parent's briefing. When one
 starts in a briefed conversation, a hook gives it the standing guidance and the
 context that conversation works in, from local state: no request is made and no
 company content is passed.

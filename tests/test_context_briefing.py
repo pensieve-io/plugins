@@ -720,12 +720,25 @@ def test_a_subagent_briefing_survives_unreadable_state(setup):
     assert subagent(path) == {}
 
 
-def test_codex_subagents_are_not_briefed(setup):
+def test_a_codex_subagent_is_briefed_from_its_own_clients_state(setup):
     path, calls = setup
+    config.install_profile(path, profile())
+    # Briefed in Claude Code only: Codex keeps its own state for a conversation.
     config.save_private_json(
-        briefing.state_path(path, "codex", SESSION), {"user_id": OWNER, "briefed_user_id": OWNER}
+        briefing.state_path(path, "claude", SESSION), {"user_id": OWNER, "briefed_user_id": OWNER}
     )
     assert subagent(path, client="codex") == {}
+    config.save_private_json(
+        briefing.state_path(path, "codex", SESSION),
+        {
+            "user_id": OWNER,
+            "briefed_user_id": OWNER,
+            "context": {"id": 497, "name": "Example Ltd"},
+        },
+    )
+    text = subagent(path, client="codex")["hookSpecificOutput"]["additionalContext"]
+    assert text.startswith(briefing.SUBAGENT_PRIMER)
+    assert "the context Example Ltd (context_id 497)" in text
     assert calls == []
 
 

@@ -24,8 +24,8 @@ This repository owns the installable plugin. Edit the files here directly:
   `hooks/codex.json` and none of these; a Claude Code build whose hooks API is older skips the
   module and still runs the command hooks.
 - `pensieve/scripts/context_briefing.py`: authenticated command hook, native MCP installation authorization and Claude call binding.
-  It also answers two local-only Claude hooks: approval of read-only tools and the subagent
-  briefing.
+  It also answers two local-only hooks: approval of read-only tools (Claude Code) and the
+  subagent briefing (Claude Code and Codex).
 - `pensieve/scripts/context_receipt.py`: bounded native delivery receipt recognition.
 - `pensieve/scripts/conversation_capture.py`: file checkpoints and immutable upload outbox.
 - `pensieve/scripts/capture_adapters.py` and `capture_state.py`: native parsing and shared capture phases.
