@@ -15,5 +15,6 @@
     "pensieve",
     "context-layer",
     "company-context"
-  ]
+  ],
+  "types": "./types/index.d.ts"
 }

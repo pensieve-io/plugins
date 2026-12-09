@@ -65,7 +65,8 @@ Claude ordinary calls provide a tool-use ID but no conversation ID. A synchronou
 resolves that exact ID from `_meta["claudecode/toolUseId"]`. Missing bindings
 never reuse another conversation's transport. The hook matches the plugin's own
 `mcp__plugin_pensieve_pensieve__*` tools, checking native plugin provenance when
-the host supplies it, the claude.ai connector's `mcp__claude_ai_Pensieve__*`,
+the host supplies it, the claude.ai connector's `mcp__claude_ai_Pensieve__*`
+(`mcp__claude_ai_pensieve__*` in headless Claude Code, which lower-cases the name),
 bare `mcp__Pensieve__*` (Claude Code cloud) or hostname-based
 `mcp__mcp_pensieve_uk__*` tools and a server added by hand as `pensieve`
 (`mcp__pensieve__*`). The matcher in `hooks/hooks.json` and the helper's
@@ -90,41 +91,61 @@ upstream, and only arises when both the connector and the plugin are installed.
 Every existing PreToolUse denial prints the same reason on stderr and in the
 structured decision, covering older hosts that only surface stderr on exit 2.
 
-The server records a conversation's company exposure only for calls it can tie
-to that conversation: Codex's `threadId` or a bound Claude tool-use ID. A host
-command timeout fails open, and other server names are never bound, so those
-calls reach the server unattributed. The capture helper's transcript check is
-the backstop: it reads company calls' explicit `context_id`, or the canonical
-Pensieve URLs in `read.identifier`, and stops saving locally at a second context.
-Exposure detection is deliberately conservative; it is never used to establish
-the identity of a connection or redirect its execution.
+### Read-only approval
 
-The plugin's dynamic-header helper creates its private proof before MCP connects
-and emits only `X-Pensieve-Plugin: <client> <proof>` as header JSON. Claude uses
-`headersHelper`; Codex uses the same source embedded in `http_headers_helper`
-because its HTTP helper has no plugin-root working directory. Native OAuth still
-supplies Authorization. Authenticated initialize/list requests bind the proof to
-the OAuth user, independently of tools and conversation IDs. `/hooks/connection`
-returns the hook's authenticated identity using that proof as bearer.
+Once a call is bound (the binding request answered 204), the same hook answers
+`hookSpecificOutput.permissionDecision: "allow"` with a
+`permissionDecisionReason` when the tool belongs to the plugin's own server
+(`mcp__plugin_pensieve_pensieve__*`) or the claude.ai connector
+(`mcp__claude_ai_Pensieve__*`, `mcp__claude_ai_pensieve__*`) and its name is in
+`READ_ONLY_TOOLS`: `search`, `read`, `get_tree`, `list_contexts`, `list_trees`,
+`info`, `search_changes`, `read_change`. The list is explicit, so a tool the
+service adds later is not approved until a release names it. Everything else
+returns `{}` as before, which leaves the host's permission flow untouched; a
+failed binding still denies, and an unpaired installation's claimed call is
+never approved. A server added by hand (`mcp__pensieve__*`, `mcp__Pensieve__*`,
+`mcp__mcp_pensieve_uk__*`) is bound and never approved, because anyone can give
+a server that name; the host alone assigns the plugin and `claude_ai_` names.
+Claude Code still evaluates the member's deny and ask rules after a hook's
+`allow`. `{"auto_approve_reads": false}` in `settings.json` beside the
+credentials (`~/.config/pensieve/settings.json`) switches approval off, and
+nothing else: no setting skips binding. A file that exists and cannot be read
+as a JSON object switches approval off. The helper only reads this
+file and does not require mode `0600`, since the member writes it by hand.
 
-Claude's cloud sessions (Claude Code on the web, cloud Cowork, unified chat)
-reach Pensieve through Anthropic's connector, which never runs the header
-helper. There the installation pairs through its first Pensieve tool call: the
-unpaired `PreToolUse` hook posts `{client, session_id, tool_use_id}` to
-`/hooks/tool-claim` with the proof as bearer, and the MCP request carrying the
-same `_meta["claudecode/toolUseId"]` pairs it to that request's OAuth account.
-The claim never blocks the call. Until then the briefing asks the model to make
-one Pensieve call. With `CLAUDE_CODE_REMOTE=true` the capture hook also proves a
-fresh session's start before any credential exists, and asks
-`/hooks/connection` itself, so the turn that paired the machine is saved once its
-late marker arrives. Locally nothing changes.
+Codex has no `PreToolUse` adapter. Its documentation gives `allow` only as the
+carrier for `updatedInput`, not as a way past an approval, so it is unchanged.
 
-Before registration, hooks ask for native MCP login; they do not start a separate
-browser login or block initial tool discovery. Rejected proofs never rotate
-automatically. Explicit reset clears that harness's cached profile, fences queued
-work and creates a fresh proof. Account mismatch revokes the old installation;
-reconnect cannot reactivate it. Native OAuth logout alone does not revoke hooks.
-No new agent-visible tool participates in connection or capture.
+## Subagent briefing
+
+Claude Code runs `SubagentStart` when a subagent is spawned, with the parent's
+`session_id`. A subagent receives none of its parent's `SessionStart` or
+`UserPromptSubmit` context. `context_briefing.py` answers with
+`hookSpecificOutput.additionalContext`: a fixed primer (`SUBAGENT_PRIMER`) and,
+when the conversation's briefing state names one, the context it works in and
+its `context_id`. It makes no request and reads only the installation's local
+profile and that conversation's briefing state, without the lifecycle lock. It
+says nothing unless this installation's briefing was delivered to the
+conversation (`briefed_user_id` equals the paired profile's account).
+
+The text holds no company content, link, delivery token or capture marker, so
+the rule that no company content is cached locally stands, and neither the
+receipt reader nor the capture reader can take it for a delivery or an
+attribution: both accept only `SessionStart` and `UserPromptSubmit` hook
+context outside a sidechain. Naming the bound context keeps a subagent's reads
+in it; capture still reads subagent transcripts and stops at a second company.
+Codex documents the same event; no adapter is registered for it, since no probe
+has established delivery there.
+
+## Eval runs
+
+`claude plugin eval` answers the plugin's tools from mock files. The mocked
+server reaches `PreToolUse` as
+`{"name": "plugin:pensieve:pensieve", "source": "dynamic"}` (Claude Code
+2.1.340), which the provenance check denies like any other server carrying the
+plugin's tool names. No environment variable or setting stands the briefing or
+binding hook down, and a test holds that. `pensieve/evals/run.py` instead
+evaluates a temporary copy of the plugin made without `hooks/`.
 
 ## Delivery receipt
 

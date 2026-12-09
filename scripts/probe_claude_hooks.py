@@ -28,6 +28,21 @@ MARKER = "PENSIEVE_SYNTHETIC_GROUNDING_"
 RECEIPT_TOKEN = "a" * 64 + "." + "b" * 32
 CAPTURE_OWNER = "353e0b53-8178-4a3c-8d40-a07414144741"
 CAPTURE_KEY = "pcap_" + "a" * 43
+SUBAGENT_TASK = "Synthetic subagent task."
+# The call the model fixture makes for each prompt: tool-name suffix and input.
+TOOL_PROMPTS = {
+    "Synthetic ordinary tool probe": ("__ordinary", {"ordinary": True}),
+    "Synthetic read tool probe": ("__search", {"query": "synthetic"}),
+    "Synthetic write tool probe": ("__save_data", {"title": "synthetic"}),
+    "Synthetic subagent probe": (
+        "Agent",
+        {
+            "description": "Synthetic subagent",
+            "prompt": SUBAGENT_TASK,
+            "subagent_type": "general-purpose",
+        },
+    ),
+}
 
 
 class ModelStub(BaseHTTPRequestHandler):
@@ -97,9 +112,10 @@ class ModelStub(BaseHTTPRequestHandler):
                     )
                     + " -->"
                 )
-            self.reply_json(
-                {"hookSpecificOutput": {"hookEventName": event, "additionalContext": content}}
-            )
+            reply = {"hookSpecificOutput": {"hookEventName": event, "additionalContext": content}}
+            if body.get("hook_revision", 0) >= 2:
+                reply["context"] = {"id": 497, "name": "Synthetic Company"}
+            self.reply_json(reply)
             return
         if self.path == "/hooks/tool-binding":
             assert self.headers.get("Authorization") == "Bearer " + CAPTURE_KEY
@@ -150,7 +166,7 @@ class ModelStub(BaseHTTPRequestHandler):
                             "description": "Synthetic hook probe",
                             "inputSchema": {"type": "object", "additionalProperties": True},
                         }
-                        for name in ("ordinary",)
+                        for name in ("ordinary", "search", "save_data")
                     ]
                 }
             elif method == "tools/call":
@@ -198,22 +214,24 @@ class ModelStub(BaseHTTPRequestHandler):
             self.interrupt_waiting.set()
             self.release_interrupted.wait(timeout=60)
             return
-        if "Synthetic ordinary tool probe" in json.dumps(messages) and not any(
+        call = next(
+            (
+                (tool["name"], arguments)
+                for prompt, (suffix, arguments) in TOOL_PROMPTS.items()
+                if prompt in json.dumps(messages)
+                for tool in body.get("tools", [])
+                if tool["name"].endswith(suffix)
+            ),
+            None,
+        )
+        if call and not any(
             entry.get("type") == "tool_result"
             for message in messages
             for entry in message.get("content", [])
             if isinstance(entry, dict)
         ):
-            tool_name = next(
-                tool["name"] for tool in body.get("tools", []) if tool["name"].endswith("ordinary")
-            )
             response["content"] = [
-                {
-                    "type": "tool_use",
-                    "id": "probe_tool_call",
-                    "name": tool_name,
-                    "input": {"ordinary": True},
-                }
+                {"type": "tool_use", "id": "probe_tool_call", "name": call[0], "input": call[1]}
             ]
             response["stop_reason"] = "tool_use"
         if not body.get("stream"):
@@ -229,7 +247,10 @@ class ModelStub(BaseHTTPRequestHandler):
             {**response["content"][0], "input": {}} if tool_use else {"type": "text", "text": ""}
         )
         delta = (
-            {"type": "input_json_delta", "partial_json": '{"ordinary":true}'}
+            {
+                "type": "input_json_delta",
+                "partial_json": json.dumps(response["content"][0]["input"]),
+            }
             if tool_use
             else {
                 "type": "text_delta",
@@ -281,7 +302,7 @@ def stream_probe(common: list[str], env: dict[str, str], root: Path) -> list[dic
     """Exercise clear while the host and its MCP connection stay running."""
     events: queue.Queue[dict[str, Any]] = queue.Queue()
     process = subprocess.Popen(
-        [*common, "--input-format", "stream-json"],
+        [*common, "--tools", "", "--input-format", "stream-json"],
         cwd=root,
         env=env,
         text=True,
@@ -487,8 +508,6 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
             "",
             "--plugin-dir",
             str(plugin),
-            "--tools",
-            "",
             "--permission-mode",
             "dontAsk",
             "--allowedTools",
@@ -510,6 +529,10 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                 ("after_compact", ["--resume", session], "Synthetic post-compaction prompt."),
                 ("fork", ["--resume", session, "--fork-session"], "Synthetic fork prompt."),
                 ("ordinary_tool", [], "Synthetic ordinary tool probe."),
+                # Neither tool is pre-approved: only the hook's decision can run one.
+                ("read_tool", [], "Synthetic read tool probe."),
+                ("write_tool", [], "Synthetic write tool probe."),
+                ("subagent", [], "Synthetic subagent probe."),
                 ("hook_failure", ["--session-id", failed_session], "Synthetic failed hook."),
                 ("retry_after_failure", ["--resume", failed_session], "Synthetic retry hook."),
             ]:
@@ -519,7 +542,15 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                 before_briefing = len(ModelStub.briefing_requests)
                 debug = root / f"{label}.debug"
                 result = subprocess.run(
-                    [*common, "--debug-file", str(debug), *extra, prompt],
+                    [
+                        *common,
+                        "--tools",
+                        "Agent" if label == "subagent" else "",
+                        "--debug-file",
+                        str(debug),
+                        *extra,
+                        prompt,
+                    ],
                     cwd=root,
                     env=env,
                     text=True,
@@ -532,6 +563,15 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                     for entry in requests
                     if "count_tokens" not in entry["path"]
                 ]
+                # A subagent's own model input: its task without its parent's prompt.
+                subagent_input = json.dumps(
+                    [
+                        entry["body"]
+                        for entry in requests
+                        if SUBAGENT_TASK in json.dumps(entry["body"].get("messages", []))
+                        and "Synthetic subagent probe" not in json.dumps(entry["body"])
+                    ]
+                )
                 output_events = []
                 for line in result.stdout.splitlines():
                     with contextlib.suppress(json.JSONDecodeError):
@@ -542,6 +582,13 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                         "exit_code": result.returncode,
                         "model_requests": len(messages),
                         "grounding_delivered": MARKER in json.dumps(messages),
+                        "subagent_briefed": "The conversation that started this subagent was briefed"
+                        in subagent_input
+                        and "context_id 497" in subagent_input,
+                        "subagent_given_no_marker": subagent_input != "[]"
+                        and MARKER not in subagent_input
+                        and "pensieve-delivery" not in subagent_input
+                        and "pensieve-capture-context" not in subagent_input,
                         "mcp_calls": ModelStub.mcp_requests[before_mcp:],
                         "briefings": ModelStub.briefing_requests[before_briefing:],
                         "compact_briefing_delivered": f"{MARKER}SessionStart_compact"
@@ -672,7 +719,8 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                             for event in captured
                             if event["kind"] in {"tool_call", "tool_result"}
                         ]
-                        == ["probe_tool_call", "probe_tool_call"],
+                        # One call and its result for each case that makes one.
+                        == ["probe_tool_call"] * (2 * len(TOOL_PROMPTS)),
                     }
                 )
                 for segment in {body["segment_id"] for body in accepted.values()}:
@@ -792,6 +840,13 @@ def verify_report(report: dict[str, Any]) -> dict[str, bool]:
             if entry["method"] == "tools/call"
         ),
         "after_clear_grounded": after_clear["grounding_delivered"],
+        "read_only_tool_approved_by_hook": [
+            entry["params"]["name"] for entry in calls(cases["read_tool"])
+        ]
+        == ["search"],
+        "write_tool_not_approved_by_hook": not calls(cases["write_tool"]),
+        "subagent_receives_briefing": cases["subagent"]["subagent_briefed"],
+        "subagent_briefing_has_no_receipt_or_marker": cases["subagent"]["subagent_given_no_marker"],
         "ordinary_tool_has_no_conversation_metadata": set(ordinary["params"].get("_meta", {}))
         == {"claudecode/toolUseId", "progressToken"},
         "failed_hook_not_injected": not cases["hook_failure"]["grounding_delivered"],

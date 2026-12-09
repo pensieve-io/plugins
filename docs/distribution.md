@@ -1,7 +1,7 @@
 # Public directories and shared branding
 
 The Pensieve plugin is the recommended installation. It contains the hosted MCP
-connection, the three role skills and the client hook adapters. Users install
+connection, the three role skills, the `company-context` skill and the client hook adapters. Users install
 the plugin and authenticate its connection; they do not need to install a
 standalone connector first.
 
@@ -61,7 +61,9 @@ Pensieve.
 
 The plugin includes the Pensieve MCP connection and three role skills: Chief
 of Staff for operating briefs, Head of Product for customer evidence and
-priorities, and Head of Growth for judging channels and experiments. Supported
+priorities, and Head of Growth for judging channels and experiments. A fourth
+skill, `company-context`, is not a role: it grounds any company question in
+Pensieve where hooks do not run. Supported
 clients can also load and refresh company context automatically through hooks.
 
 Install the plugin and sign in to your Pensieve account. You do not need to
@@ -108,7 +110,7 @@ helps Claude recognise the service used by the plugin.
    the public repository/package at the reviewed revision, retaining the
    `pensieve` identity. The plugin root is `pensieve/`, not the marketplace root.
 4. Run `claude plugin validate pensieve` and test the actual directory-installed
-   package after approval. Check sign-in, all three skills and a fresh Cowork
+   package after approval. Check sign-in, the three role skills, `company-context` and a fresh Cowork
    briefing with hooks enabled. Successful MCP connection alone is not a hook
    acceptance test.
 5. Verify that directory search finds both entries and that each displays the

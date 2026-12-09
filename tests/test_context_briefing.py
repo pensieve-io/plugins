@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 
 import capture_config as config
 import context_briefing as briefing
@@ -59,6 +60,17 @@ def setup(tmp_path, monkeypatch):
 
 def payload(event="UserPromptSubmit"):
     return {"hook_event_name": event, "session_id": SESSION, "turn_id": TURN}
+
+
+PLUGIN_TOOL = "mcp__plugin_pensieve_pensieve__"
+# What the hook answers for a read-only call to the plugin's own server.
+APPROVED = {
+    "hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "allow",
+        "permissionDecisionReason": "Read-only Pensieve tool, approved by the Pensieve plugin.",
+    }
+}
 
 
 def test_receipt_precedes_fetch_and_native_event_turn_are_retained(setup):
@@ -160,7 +172,7 @@ def test_claude_binding_registers_exact_call_before_tool_runs(setup):
         tool_use_id="toolu_123",
         mcp_server={"name": "plugin:pensieve:pensieve", "source": "plugin"},
     )
-    assert briefing.run_hook(event, "claude", path) == {}
+    assert briefing.run_hook(event, "claude", path) == APPROVED
     assert calls[-1][3] == {"client": "claude", "session_id": SESSION, "tool_use_id": "toolu_123"}
     assert all(c[0] != "receipt" for c in calls)
 
@@ -172,6 +184,9 @@ def test_claude_binding_registers_exact_call_before_tool_runs(setup):
         # must carry the conversation too, whatever provenance it reports.
         ("mcp__claude_ai_Pensieve__search", {"name": "claude.ai Pensieve"}, True),
         ("mcp__claude_ai_Pensieve__search", None, True),
+        # Headless Claude Code lower-cases the connector's display name.
+        ("mcp__claude_ai_pensieve__search", None, True),
+        ("mcp__claude_ai_pensieve_test__search", None, False),
         # Claude Code cloud names the connector by its bare display name.
         ("mcp__Pensieve__search", None, True),
         ("mcp__Pensieve_test__search", None, False),
@@ -191,7 +206,9 @@ def test_claude_binding_covers_other_pensieve_connections(setup, tool_name, prov
     event = dict(payload("PreToolUse"), tool_name=tool_name, tool_use_id="toolu_456")
     if provenance is not None:
         event["mcp_server"] = provenance
-    assert briefing.run_hook(event, "claude", path) == {}
+    # A bound search is approved only on a connection whose name the host assigns.
+    approved = tool_name.startswith(briefing.APPROVED_TOOL_PREFIXES)
+    assert briefing.run_hook(event, "claude", path) == (APPROVED if approved else {})
     bindings = [c[3] for c in calls if c[3] and c[3].get("tool_use_id") == "toolu_456"]
     assert bool(bindings) is bound
 
@@ -370,7 +387,7 @@ def test_parallel_claude_calls_bind_independently_of_lifecycle_lock(setup, monke
         ThreadPoolExecutor(max_workers=2) as executor,
     ):
         results = list(executor.map(call, ["toolu_one", "toolu_two"]))
-    assert results == [{}, {}]
+    assert results == [APPROVED, APPROVED]
     assert set(bound) == {"toolu_one", "toolu_two"}
 
 
@@ -491,6 +508,7 @@ def test_an_unpaired_claude_call_claims_its_tool_use_id_and_is_never_blocked(
         tool_name=tool_name,
         tool_use_id="toolu_cloud",
     )
+    # Never denied, and never approved: approval follows a binding, not a claim.
     assert briefing.run_hook(event, "claude", path) == {}
     assert sent[-1] == (
         briefing.CLAIM_ENDPOINT,
@@ -506,3 +524,247 @@ def test_an_unpaired_prompt_asks_for_one_pensieve_call(setup, monkeypatch):
     monkeypatch.setattr(briefing, "request", lambda *_a, **_k: (403, None))
     result = briefing.run_hook(payload(), "claude", path)
     assert "call `list_contexts` once" in result["hookSpecificOutput"]["additionalContext"]
+
+
+def claude_call(path, tool_name, **extra):
+    key = profile()
+    key["client"] = "claude"
+    config.install_profile(path, key)
+    event = dict(payload("PreToolUse"), tool_name=tool_name, tool_use_id="toolu_perm", **extra)
+    return briefing.run_hook(event, "claude", path)
+
+
+READ_ONLY = ["search", "read", "get_tree", "list_contexts", "list_trees", "info"] + [
+    "search_changes",
+    "read_change",
+]
+
+
+def test_the_read_only_list_is_exactly_the_tools_that_only_read():
+    assert briefing.READ_ONLY_TOOLS == frozenset(READ_ONLY)
+
+
+@pytest.mark.parametrize(
+    "server", [PLUGIN_TOOL, "mcp__claude_ai_Pensieve__", "mcp__claude_ai_pensieve__"]
+)
+@pytest.mark.parametrize("tool", READ_ONLY)
+def test_a_read_only_call_is_bound_then_approved(setup, server, tool):
+    path, calls = setup
+    assert claude_call(path, server + tool) == APPROVED
+    # Approval never replaces the binding: the call still carries its conversation.
+    assert calls[-1][1] == briefing.BINDING_ENDPOINT
+    assert calls[-1][3]["tool_use_id"] == "toolu_perm"
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "save_data",
+        "create_page",
+        "edit_page",
+        "delete_page",
+        "merge_pages",
+        "move_page",
+        "set_lock",
+        "change_group",
+        "change_member_access",
+        "change_topic",
+        "dismiss_sensitive_sources",
+        # A tool this plugin has never heard of, and near-misses of a listed one.
+        "export_everything",
+        "read_and_delete",
+        "Read",
+        "",
+    ],
+)
+def test_a_write_or_unknown_tool_is_bound_and_left_to_the_permission_prompt(setup, tool):
+    path, calls = setup
+    for server in briefing.APPROVED_TOOL_PREFIXES:
+        assert claude_call(path, server + tool) == {}
+        assert calls[-1][1] == briefing.BINDING_ENDPOINT
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [
+        # Anyone can give a server one of these names, so it is bound and never approved.
+        "mcp__Pensieve__read",
+        "mcp__mcp_pensieve_uk__list_contexts",
+        "mcp__pensieve__read",
+    ],
+)
+def test_a_hand_added_server_is_never_approved(setup, tool_name):
+    path, calls = setup
+    assert claude_call(path, tool_name) == {}
+    assert calls[-1][1] == briefing.BINDING_ENDPOINT
+
+
+def test_a_plugin_named_tool_from_another_server_is_denied_not_approved(setup):
+    path, _calls = setup
+    result = claude_call(
+        path, PLUGIN_TOOL + "read", mcp_server={"name": "pensieve", "source": "user"}
+    )
+    assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_a_failed_binding_denies_a_read_only_call(setup, monkeypatch):
+    path, _calls = setup
+    monkeypatch.setattr(briefing, "request", lambda *_a, **_k: (503, None))
+    result = claude_call(path, PLUGIN_TOOL + "search")
+    assert result["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "settings,approved",
+    [
+        (None, True),
+        ('{"auto_approve_reads": true}', True),
+        ("{}", True),
+        ('{"auto_approve_reads": false}', False),
+        # Anything but a plain true approves nothing.
+        ('{"auto_approve_reads": "no"}', False),
+        ('{"auto_approve_reads": 1}', False),
+        ("not json", False),
+        ("[]", False),
+    ],
+)
+def test_the_member_can_switch_approval_off(setup, settings, approved):
+    path, calls = setup
+    if settings is not None:
+        path.with_name("settings.json").write_text(settings)
+    assert claude_call(path, PLUGIN_TOOL + "search") == (APPROVED if approved else {})
+    # The call is bound either way.
+    assert calls[-1][1] == briefing.BINDING_ENDPOINT
+
+
+def test_a_settings_file_that_cannot_be_read_approves_nothing(setup):
+    path, _calls = setup
+    path.with_name("settings.json").mkdir()
+    assert claude_call(path, PLUGIN_TOOL + "search") == {}
+
+
+def test_codex_calls_are_never_decided(setup):
+    path, calls = setup
+    event = dict(payload("PreToolUse"), tool_name=PLUGIN_TOOL + "search", tool_use_id="toolu_1")
+    assert briefing.run_hook(event, "codex", path) == {}
+    assert calls == []
+
+
+def briefed(path, context=True, owner=OWNER):
+    key = profile()
+    key["client"] = "claude"
+    config.install_profile(path, key)
+    state = {"user_id": owner, "briefed_user_id": owner}
+    if context:
+        state["context"] = {"id": 497, "name": "Example Ltd"}
+    config.save_private_json(briefing.state_path(path, "claude", SESSION), state)
+
+
+def subagent(path, client="claude", session=SESSION):
+    event = {
+        "hook_event_name": "SubagentStart",
+        "session_id": session,
+        "agent_id": "agent-abc123",
+        "agent_type": "general-purpose",
+    }
+    return briefing.run_hook(event, client, path)
+
+
+def test_a_subagent_is_told_the_briefed_conversations_context_without_a_request(setup):
+    path, calls = setup
+    briefed(path)
+    output = subagent(path)["hookSpecificOutput"]
+    assert output["hookEventName"] == "SubagentStart"
+    text = output["additionalContext"]
+    assert text.startswith(briefing.SUBAGENT_PRIMER)
+    assert "the context Example Ltd (context_id 497)" in text
+    # Local state only: no briefing, binding, connection or receipt request.
+    assert calls == []
+    # Nothing a receipt or capture reader could take for a delivery or a marker.
+    assert "pensieve-delivery" not in text and "pensieve-capture-context" not in text
+    assert "http" not in text and KEY not in text
+
+
+def test_a_subagent_briefing_without_a_known_context_names_none(setup):
+    path, calls = setup
+    briefed(path, context=False)
+    assert subagent(path)["hookSpecificOutput"]["additionalContext"] == briefing.SUBAGENT_PRIMER
+    assert calls == []
+
+
+def test_a_subagent_of_an_unbriefed_conversation_is_told_nothing(setup):
+    path, calls = setup
+    key = profile()
+    key["client"] = "claude"
+    config.install_profile(path, key)
+    assert subagent(path) == {}
+    # Briefed for another account, or a conversation the hooks never saw.
+    briefed(path, owner=OTHER)
+    assert subagent(path) == {}
+    assert subagent(path, session="not-a-session") == {}
+    assert calls == []
+
+
+def test_a_subagent_is_told_nothing_once_the_installation_is_unpaired(setup):
+    path, calls = setup
+    briefed(path)
+    connection.header_path(path, "claude").unlink()
+    assert subagent(path) == {}
+    assert calls == []
+
+
+def test_a_subagent_briefing_survives_unreadable_state(setup):
+    path, _calls = setup
+    briefed(path)
+    briefing.state_path(path, "claude", SESSION).chmod(0o644)
+    assert subagent(path) == {}
+
+
+def test_codex_subagents_are_not_briefed(setup):
+    path, calls = setup
+    config.save_private_json(
+        briefing.state_path(path, "codex", SESSION), {"user_id": OWNER, "briefed_user_id": OWNER}
+    )
+    assert subagent(path, client="codex") == {}
+    assert calls == []
+
+
+def test_nothing_in_the_environment_or_settings_stands_the_binding_hook_down(
+    setup, monkeypatch, capsys
+):
+    path, _calls = setup
+    key = profile()
+    key["client"] = "claude"
+    config.install_profile(path, key)
+    path.with_name("settings.json").write_text('{"auto_approve_reads": false, "hooks": false}')
+    for name in ("EVAL_PENSIEVE_HOOKS", "PENSIEVE_HOOKS", "PENSIEVE_DISABLE_HOOKS", "CI"):
+        monkeypatch.setenv(name, "off")
+    # A plugin-named tool from another server is still denied.
+    event = dict(payload("PreToolUse"), tool_name=PLUGIN_TOOL + "read", tool_use_id="toolu_eval")
+    event["mcp_server"] = {"name": "plugin:pensieve:pensieve", "source": "dynamic"}
+    monkeypatch.setattr(
+        "sys.argv", ["context_briefing.py", "--client", "claude", "--config", str(path)]
+    )
+    monkeypatch.setattr(
+        "sys.stdin", type("Stdin", (), {"buffer": io.BytesIO(json.dumps(event).encode())})()
+    )
+    with pytest.raises(SystemExit) as stopped:
+        briefing.main()
+    assert stopped.value.code == 2
+    output = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert output["permissionDecision"] == "deny"
+
+
+def test_the_scripts_read_no_switch_that_could_stand_a_hook_down():
+    scripts = sorted((briefing.Path(briefing.__file__).parent).glob("*.py"))
+    source = "\n".join(path.read_text() for path in scripts)
+    # The only environment the hooks read: where their private files are, and
+    # two facts about the host. None of them skips a hook.
+    assert set(re.findall(r"""environ(?:\.get\(|\[)\s*["']([^"']+)""", source)) <= {
+        "PENSIEVE_CAPTURE_CONFIG",
+        "PENSIEVE_CAPTURE_STATE",
+        "CLAUDE_CODE_REMOTE",
+    }
+    assert "getenv" not in source and "EVAL_" not in source
+    # The member's settings file holds exactly this one, which is not about binding.
+    assert set(re.findall(r"""enabled\(config, "([a-z_]+)"\)""", source)) == {"auto_approve_reads"}

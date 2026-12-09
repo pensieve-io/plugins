@@ -51,6 +51,21 @@ def test_manifests_resolve_the_installed_components():
     assert not (PLUGIN / "plugin.json").exists()
 
 
+def test_the_claude_hooks_module_ships_beside_the_command_hooks():
+    hooks = read_json(PLUGIN / "hooks/hooks.json")
+    # One file holds both: command hooks under `hooks`, the module under `modules`.
+    assert hooks["hooks"]
+    [module] = hooks["modules"]
+    assert (PLUGIN / "hooks" / module).is_file()
+    claude = read_json(PLUGIN / ".claude-plugin/plugin.json")
+    assert (PLUGIN / claude["types"]).is_file()
+    # The state contract is declared under the plugin's own name.
+    assert "'pensieve': {" in (PLUGIN / claude["types"]).read_text()
+    # Codex loads its own adapter and never a hooks module.
+    assert "modules" not in read_json(PLUGIN / "hooks/codex.json")
+    assert "types" not in read_json(PLUGIN / ".codex-plugin/plugin.json")
+
+
 def test_plugin_bundles_the_hosted_mcp_without_credentials():
     server = read_json(PLUGIN / ".mcp.json")["mcpServers"]["pensieve"]
     assert server["type"] == "http"
@@ -101,8 +116,18 @@ def test_skills_have_valid_identity_and_a_visible_readme_entry():
             assert "role" not in metadata["metadata"]
             assert f"`/pensieve:{name}`" in readme and f"`$pensieve:{name}`" in readme
             assert "**not**" in source
+        elif "view" in metadata["metadata"]:
+            # A command the Claude Code hooks module answers; its file is read where
+            # that module is not loaded, so it must say nothing happened.
+            assert metadata["metadata"]["view"] == name
+            assert metadata["disable-model-invocation"] is True
+            assert "role" not in metadata["metadata"]
+            assert f"`/pensieve:{name}" in readme and f"`$pensieve:{name}`" in readme
+            assert f"/pensieve:{name}" in source and "**not**" in source
+            assert f"'pensieve:{name}'" in (PLUGIN / "hooks/register.tsx").read_text()
         else:
-            assert metadata["metadata"]["role"]
+            # A role, or the one skill that is neither a role nor a command.
+            assert metadata["metadata"].get("role") or name == "company-context"
             assert f"`{name}`" in readme
 
 
@@ -129,7 +154,7 @@ def test_host_adapters_use_command_briefing_and_preserve_capture(client, filenam
     expected = {"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}
     # Claude names an expanded command in its own event; Codex has none.
     assert set(hooks) == expected | {"PostToolUse"} | (
-        {"PreToolUse", "UserPromptExpansion"} if client == "claude" else set()
+        {"PreToolUse", "UserPromptExpansion", "SubagentStart"} if client == "claude" else set()
     )
     flattened = [hook for entries in hooks.values() for entry in entries for hook in entry["hooks"]]
     assert all(hook["type"] == "command" for hook in flattened)
@@ -152,6 +177,11 @@ def test_host_adapters_use_command_briefing_and_preserve_capture(client, filenam
         assert binding["matcher"] == "^mcp__(" + "|".join(servers) + ")__.*$"
         assert re.fullmatch(binding["matcher"], "mcp__Pensieve__search")
         assert not re.fullmatch(binding["matcher"], "mcp__pensieve-dev__search")
+        # Every subagent type is briefed, from local state alone: no capture hook.
+        [subagent] = hooks["SubagentStart"]
+        assert "matcher" not in subagent
+        [briefing] = subagent["hooks"]
+        assert "context_briefing.py" in briefing["command"]
     # Anchors watch the shell tool only, which both hosts name `Bash`.
     assert len(hooks["PostToolUse"]) == 1
     assert hooks["PostToolUse"][0]["matcher"] == "^Bash$"
@@ -162,3 +192,60 @@ def test_host_adapters_use_command_briefing_and_preserve_capture(client, filenam
     # Codex records a turn's completion after Stop, so its last hook needs upload room.
     limit = 1 if client == "claude" else 3
     assert all(hook["timeout"] == limit for group in hooks["SessionEnd"] for hook in group["hooks"])
+
+
+def frontmatter(path):
+    match = re.match(r"\A---\n(.*?)\n---\n", path.read_text(), re.DOTALL)
+    assert match, path
+    return yaml.safe_load(match.group(1)) or {}
+
+
+def test_the_researcher_agent_holds_exactly_the_read_only_tools():
+    import context_briefing
+
+    [path] = (PLUGIN / "agents").glob("*.md")
+    agent = frontmatter(path)
+    assert agent["name"] == path.stem == "researcher"
+    assert agent["model"] == "haiku"
+    # The tools the hook approves are the tools the agent may call: no write
+    # tool, and a new tool reaches neither until it is listed as read-only.
+    assert set(agent["tools"].split(", ")) == {
+        context_briefing.PLUGIN_TOOL_PREFIX + tool for tool in context_briefing.READ_ONLY_TOOLS
+    }
+    # Claude Code ignores these on a plugin's agent; naming one would mislead.
+    assert not {"hooks", "mcpServers", "permissionMode", "disallowedTools"} & set(agent)
+    # Codex loads only what its manifest names.
+    assert "agents" not in read_json(PLUGIN / ".codex-plugin/plugin.json")
+
+
+def test_the_eval_suite_is_mocked_and_evaluates_a_copy_without_hooks():
+    import context_briefing
+
+    evals = PLUGIN / "evals"
+    cases = sorted(path.parent for path in evals.glob("*/prompt.md"))
+    assert {case.name for case in cases} >= {
+        "company-question-reads-pensieve",
+        "answer-keeps-citation-link",
+        "chief-of-staff-triggers",
+        "head-of-product-triggers",
+        "head-of-growth-triggers",
+        "coding-question-skips-pensieve",
+    }
+    for case in cases:
+        # No case may reach into the hooks: the runner leaves them out of its copy.
+        assert "env" not in frontmatter(case / "prompt.md")
+        graders = [frontmatter(path) for path in (case / "graders").glob("*.md")]
+        assert graders
+        assert {grader["type"] for grader in graders} <= {"tool_used", "tool_order", "regex", "llm"}
+    # Only tools that read are mocked, so no case can write, and the server
+    # directory is the name the plugin's MCP configuration gives it.
+    [server] = (evals / "mocks").iterdir()
+    assert server.name in read_json(PLUGIN / ".mcp.json")["mcpServers"]
+    assert {path.stem for path in server.glob("*.md")} == context_briefing.READ_ONLY_TOOLS
+    for skill in ("chief-of-staff", "head-of-product", "head-of-growth"):
+        assert skill in (evals / f"{skill}-triggers/graders/skill-fired.md").read_text()
+    assert "pensieve/evals/results/" in (ROOT / ".gitignore").read_text()
+    runner = (evals / "run.py").read_text()
+    assert 'ignore_patterns("hooks", "results")' in runner
+    # A top-level bin/ is the one directory Chat and Cowork refuse to install.
+    assert not (PLUGIN / "bin").exists()

@@ -1,5 +1,45 @@
 # Client hook probes
 
+## Subagent briefing and read-only approval — 9 December 2026
+
+`probe_claude_hooks.py` gained three cases and four checks, run on **Claude Code
+2.1.340** with the packaged hooks and the usual synthetic local services. All
+eighteen hook and briefing checks passed.
+
+| Question | Observed |
+| --- | --- |
+| Does a subagent receive its parent's `SessionStart` context? | No. The synthetic briefing marker was absent from the subagent's model request. |
+| Does `SubagentStart` `additionalContext` reach the subagent's own model input? | Yes. The primer and the bound `context_id` were in the subagent's first model request, with no delivery token or capture marker. The hook's `session_id` is the parent's. |
+| Does `permissionDecision: "allow"` run a tool that is not pre-approved? | Yes. Under `--permission-mode dontAsk` with only `ordinary` allowed, `search` reached the MCP server once its binding had arrived. |
+| Is a tool the hook does not list left alone? | Yes. `save_data`, bound and not approved, was refused by the host and never reached the server. |
+
+The subagent case lets the model fixture call the built-in `Agent` tool with
+`subagent_type: general-purpose`; every other case still runs with no built-in
+tools. The fixture's briefing reply now carries `context`, as a service does
+for `hook_revision` 2.
+
+Not probed: Codex. Its documentation lists `SubagentStart`, but the Codex
+fixture has no subagent case, so no Codex adapter was added. Desktop, Cowork and cloud
+sessions were not exercised.
+
+`claude plugin validate pensieve` passed with the new `agents/` and `evals/`
+directories, and `probe_codex_hooks_manifest.py` still found the plugin's
+hooks, MCP server and skills. One eval case was run once
+(`company-question-reads-pensieve`, `--ablation none --runs 1`). Run against
+the plugin directly it scored 0: the binding hook denied the mocked tools,
+which arrive as `{"name": "plugin:pensieve:pensieve", "source": "dynamic"}`,
+not as the plugin's own server. `claude plugin eval` has no option to run a
+case without the plugin's hooks, and the hook has no switch, so
+`pensieve/evals/run.py` evaluates a copy made without `hooks/`; through it the
+case scored 1.00. The other five cases were loaded and not run. See
+[the eval README](../pensieve/evals/README.md).
+
+Headless Claude Code names the claude.ai connector's tools
+`mcp__claude_ai_pensieve__*`, lower-case: four real calls in local transcripts
+from `sdk-cli` runs on 2.1.332 and 2.1.340. The matcher and the helper are both
+case-sensitive and listed only `claude_ai_Pensieve`, so those calls were never
+bound; both now list the two spellings.
+
 ## Codex startup definitions regression — 11 November 2026
 
 Codex can persist a developer `response_item` of type `additional_tools` before
