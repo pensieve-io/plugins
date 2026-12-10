@@ -1,0 +1,5 @@
+interface:
+  display_name: "Resume transcript saving"
+  short_description: "Resume Pensieve saving for this conversation."
+policy:
+  allow_implicit_invocation: false

@@ -43,8 +43,17 @@ def test_manifests_resolve_the_installed_components():
     codex = read_json(PLUGIN / ".codex-plugin/plugin.json")
     assert claude["name"] == codex["name"] == "pensieve"
     assert "version" not in claude and "version" not in codex
-    for field in ("skills", "mcpServers", "hooks"):
+    for field in ("mcpServers", "hooks"):
         assert (PLUGIN / codex[field]).exists(), field
+    included = {PLUGIN / path for path in codex["skills"]}
+    shared = {path.parent for path in (PLUGIN / "skills").glob("*/SKILL.md")}
+    setup = PLUGIN / codex["extensions"]["com.openai"]["onboardingSkill"]
+    assert setup.is_file()
+    assert included == (shared - {PLUGIN / "skills/review"}) | {setup.parent}
+    for name in ("pause", "resume", "status", "tree", "get-started"):
+        skill = next(path for path in included if path.name == name)
+        metadata = yaml.safe_load((skill / "agents/openai.yaml").read_text())
+        assert metadata["policy"]["allow_implicit_invocation"] is False
     assert (PLUGIN / "hooks/hooks.json").is_file()
     # Codex 0.154.0's portable-root loader disables hooks. Keep the native
     # manifest until the package-reader probe proves the other format works.
@@ -122,8 +131,8 @@ def test_skills_have_valid_identity_and_a_visible_readme_entry():
             assert metadata["metadata"]["view"] == name
             assert metadata["disable-model-invocation"] is True
             assert "role" not in metadata["metadata"]
-            assert f"`/pensieve:{name}" in readme and f"`$pensieve:{name}`" in readme
-            assert f"/pensieve:{name}" in source and "**not**" in source
+            assert f"`/pensieve:{name}" in readme
+            assert f"/pensieve:{name}" in source
             assert f"'pensieve:{name}'" in (PLUGIN / "hooks/register.tsx").read_text()
         else:
             # A role, or the one skill that is neither a role nor a command.

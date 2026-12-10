@@ -8,7 +8,22 @@
   "homepage": "https://docs.pensieve.uk/mcp-server/clients",
   "repository": "https://github.com/pensieve-io/plugins",
   "license": "Proprietary",
-  "skills": "./skills",
+  "skills": [
+    "./skills/chief-of-staff",
+    "./skills/company-context",
+    "./skills/head-of-growth",
+    "./skills/head-of-product",
+    "./skills/pause",
+    "./skills/resume",
+    "./skills/status",
+    "./skills/tree",
+    "./openai-skills/get-started"
+  ],
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./openai-skills/get-started/SKILL.md"
+    }
+  },
   "mcpServers": "./.mcp.json",
   "hooks": "./hooks/codex.json",
   "interface": {

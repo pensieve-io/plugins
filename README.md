@@ -65,10 +65,17 @@ aside when it cannot draw, and Claude Code's own display takes its place.
 - **Page review:** `/pensieve:review on` shows you each change to a Page
   before it happens; see [Review Page changes](#review-page-changes).
 
-These need a Claude Code build that loads a plugin's hooks module. On an older
-build, and in Codex and the other clients, the rest of the plugin works as
-before and none of this is drawn: `/pensieve:tree` and `/pensieve:review`
-(`$pensieve:tree` and `$pensieve:review` in Codex) say so there.
+## In Codex
+
+After installation, choose **Set up** in hosts that offer it, or invoke
+`$pensieve:get-started`. Pick your company and see a fact from its overview
+with the original citation. In an existing conversation, setup uses the company
+already selected.
+
+`$pensieve:tree` opens the selected company's top-level Page tree through MCP.
+A text client shows the outline in the conversation. Hosts that render the
+Pensieve tree view can display it inline. Page-change review is a Claude Code
+command.
 
 ## Install
 

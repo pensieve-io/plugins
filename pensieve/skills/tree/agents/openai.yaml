@@ -1,0 +1,5 @@
+interface:
+  display_name: "Browse the company tree"
+  short_description: "Explore the Pages in your company context."
+policy:
+  allow_implicit_invocation: false

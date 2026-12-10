@@ -1,5 +1,24 @@
 # Client hook probes
 
+## OpenAI plugin setup and skill discovery — 10 December 2026
+
+Installed the candidate from a local marketplace in two fresh, isolated Codex
+homes using the standalone CLI (0.175.0) and the Codex runtime bundled with
+ChatGPT desktop 26.1201.41126 (0.174.0-alpha.17). After install, `plugin/read`
+returned `pensieve:get-started` as the enabled onboarding skill on both. Each
+listed nine skills including tree and the capture controls, the Pensieve MCP
+server and the subagent hook. Review appeared only in the Claude catalogue.
+An uninstalled marketplace preview returned a null onboarding skill.
+
+The compatibility manifest uses `extensions.com.openai.onboardingSkill` and
+includes the skill's directory in `skills`. The two runtimes resolved its
+display metadata. This exercised package activation and discovery. It did not
+exercise the desktop setup button or render an MCP App in ChatGPT.
+
+The candidate subagent hook was also invoked directly for an actual paired
+Codex parent conversation. It returned its bound context. The earlier
+model-run test below used fixture pairing files.
+
 ## Codex plugin primitives and subagent briefing — 9 December 2026
 
 Run by hand on **Codex CLI 0.175.0** against the real model, with a throwaway

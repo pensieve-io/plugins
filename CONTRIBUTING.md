@@ -38,7 +38,7 @@ This repository owns the installable plugin. Edit the files here directly:
 - `pensieve/skills/tree` and `review`: the hooks module's own commands, `/pensieve:tree` and
   `/pensieve:review`. A hooks module cannot register a command with a colon in its name, so each
   is a skill the module answers on `UserPromptExpansion` before any agent runs; its file is read
-  only where the module is not loaded, and says so. They carry `metadata.view`, not
+  when the module is unavailable. Tree then uses MCP and review explains its host requirement. They carry `metadata.view`, not
   `metadata.role`: keep them out of the hosted skill catalogue too.
 - `pensieve/scripts/capture_onboarding.py`: asks once, on an Approve/Deny page, whether to share transcripts; preferences are managed in Data → Connectors.
 - `pensieve/scripts/plugin_headers.py`: private proof generation/read, shared by hooks and MCP headers.
@@ -81,6 +81,12 @@ conversation identity, accepted-context and privacy boundaries. Capture tests
 also cover account/company isolation, disabled intervals, private storage,
 stable retry receipts, full-spool recovery, indefinite receipts and deletion tombstones. Keep the README
 roster current when adding or removing a skill.
+
+The Codex manifest lists its supported skill directories explicitly. The tree
+skill also works through MCP when the Claude pane is unavailable. Review is
+Claude-only. Keep OpenAI setup in `pensieve/openai-skills/get-started` so
+Claude and the hosted skills importer discover only the shared skills.
+Setup, tree and the capture commands use the OpenAI explicit-invocation policy.
 
 Use native host metadata. Codex's `interface` supplies artwork, descriptions,
 publisher details and starter prompts; Claude's manifest uses its own supported

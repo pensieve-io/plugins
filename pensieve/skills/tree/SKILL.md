@@ -1,24 +1,21 @@
 ---
 name: tree
-description: Opens the company's Page tree in a pane beside the conversation. A command the member types themselves, as `/pensieve:tree` in Claude Code; the Pensieve hooks module answers it before any agent runs. Other clients have no pane.
+description: Shows the company's Page tree when a member explicitly asks to browse it. Claude Code opens the tree in a pane. Other hosts use the Pensieve get_tree tool.
 license: Proprietary
 disable-model-invocation: true
 metadata:
-  summary: Opens the company's Page tree in a pane beside the conversation in Claude Code.
+  summary: Browse the Pages in the selected company context.
   view: tree
 ---
 
-# Pensieve Page tree
+# Browse the company tree
 
-The pane was **not** opened. Say so plainly.
+Claude Code handles `/pensieve:tree` in its hooks module when available.
+When this skill runs, use the Pensieve `get_tree` tool to show the top of
+the selected company's tree. Pass its `context_id` and start with depth 1.
+If no context is chosen, call `list_contexts`. Use the sole context or ask
+which one to open when there are several.
 
-The Pensieve hooks module in Claude Code answers this command itself, before
-any agent sees it, by opening the Page tree in a pane. You are reading this
-file, so it did not act: this client draws no panes (Codex and the other
-clients do not), this Claude Code build is too old to load the module, or the
-command arrived with other text.
-
-Tell the user the tree pane is available in a current Claude Code, where the
-command is sent on its own, exactly as `/pensieve:tree`. Then offer to show the
-top of the Page tree here in the conversation instead, and if they agree, read
-it with the Pensieve `get_tree` tool.
+If the host renders the tree, let the member browse it there. In a text
+conversation, show the top-level subjects from the result. Use a deeper
+branch when the member asks for it. Preserve any links exactly as returned.
