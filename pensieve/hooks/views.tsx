@@ -212,6 +212,8 @@ const STATE = {
 // the prompt's own footer before it says more than its two marks.
 const NAME_COLUMNS = 24
 const INDICATOR_ROOM = 24
+// What stands for the name until the conversation has a context.
+const NO_CONTEXT = 'no context yet'
 
 /**
  * The indicator beside the prompt: the mark, a dot in the state's colour,
@@ -231,14 +233,16 @@ export function drawIndicator(
   const state = STATE[capture.saving]
   // The swirl is the brand, so the name beside it is the context's own.
   const said = capture.saving === 'unknown' ? '' : state.word
-  const name = clip(where ?? 'Pensieve', NAME_COLUMNS)
+  // Until the conversation has a context there is no name to show: the words
+  // say so, dim, since the brand's own name there reads as a context's.
+  const name = clip(where ?? NO_CONTEXT, NAME_COLUMNS)
   const isWhole = floatColumns >= INDICATOR_ROOM
 
   return (
     <Box width={0} height={1}>
       <Box position="absolute" top={0} right={0}>
         <Text color={BRAND}>{MARK} </Text>
-        {isWhole && <Text>{name} </Text>}
+        {isWhole && <Text dimColor={where === undefined}>{name} </Text>}
         <Text color={state.color}>{ON}</Text>
         {isWhole && said !== '' && <Text dimColor> {said}</Text>}
       </Box>
