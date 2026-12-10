@@ -205,12 +205,12 @@ test('an answer that read Pensieve gets one sources row, and only then', async (
 
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ plugin: 'pensieve', component: 'Placed', surface, props: { id: 'sources-t1', plugin: 'pensieve' } })
-    expect((await ui.find({ type: 'Button', key: 'toggle:sources-t1' }))?.text).toBe('Grounded in 1 Page ▸')
+    expect((await ui.find({ type: 'Button', key: 'toggle:sources-t1' }))?.text).toBe('Read 1 Page ▸')
     // Closed, the row names what was read as a link to it; open, it lists each read with a way to show it.
     expect((await ui.find({ type: 'Link' }))?.props.href).toBe('https://app.pensieve.uk/r/4242/page/23')
     expect(await ui.find({ key: 'open:sources-t1:page:23' })).toBeUndefined()
     await ui.press({ key: 'toggle:sources-t1' })
-    expect((await ui.find({ type: 'Button', key: 'toggle:sources-t1' }))?.text).toBe('Grounded in 1 Page ▾')
+    expect((await ui.find({ type: 'Button', key: 'toggle:sources-t1' }))?.text).toBe('Read 1 Page ▾')
     expect(await ui.find({ key: 'open:sources-t1:page:23' })).toBeDefined()
     await ui.press({ key: 'toggle:sources-t1' })
     await ui.unmount()
@@ -219,18 +219,6 @@ test('an answer that read Pensieve gets one sources row, and only then', async (
   // The tally is the turn's: the next answer starts from nothing.
   await $.turn.complete(turn('t2'))
   expect(seen.placed).toEqual(['sources-t1'])
-})
-
-test('a write is announced once', async ($, on) => {
-  const seen = engine(on)
-  const save = 'mcp__plugin_pensieve_pensieve__save_data'
-  const saved = await call($, { tool: save, tool_use_id: 'w1', title: 'Pricing decision', content: 'We chose…', context_id: 4242 })
-  expect(saved.isError).toBeUndefined()
-  expect(seen.toasts).toEqual(['Saved source “Pricing decision” in context 4242'])
-
-  // A read is no write: nothing more is announced.
-  await call($, { tool: READ, identifier: 'page:23', context_id: 4242 })
-  expect(seen.toasts).toHaveLength(1)
 })
 
 test("the indicator follows the plugin's own answers", async ($, on) => {
@@ -331,7 +319,7 @@ test("the mod's own fetches bind nothing and are not the conversation's", async 
   expect(seen.asked).toEqual([{ tool: 'list_contexts' }, { tool: 'get_tree', include_summaries: false, context_id: 4242 }])
   await $.turn.complete(turn('t1'))
   const row = await $.ui.mount({ plugin: 'pensieve', component: 'Placed', surface: 'terminal', props: { id: 'sources-t1', plugin: 'pensieve' } })
-  expect((await row.find({ type: 'Button', key: 'toggle:sources-t1' }))?.text).toBe('Grounded in 1 Page ▸')
+  expect((await row.find({ type: 'Button', key: 'toggle:sources-t1' }))?.text).toBe('Read 1 Page ▸')
   await row.unmount()
 
   // With no fetch in flight, a call under a mod's id is another mod's: heard as any call.
@@ -375,27 +363,6 @@ test('the indicator takes no room beside the prompt, and is absent until Pensiev
   await ui.unmount()
 })
 
-test('a context is named to the person, by one listing where only its id is known', async ($, on) => {
-  const texts: Record<string, string> = { list_contexts: CONTEXTS }
-  const seen = engine(on, { texts })
-  const save = 'mcp__plugin_pensieve_pensieve__save_data'
-  await call($, { tool: save, title: 'One', content: 'a', context_id: 4242 })
-  await call($, { tool: save, title: 'Two', content: 'b', context_id: 4242 })
-  expect(seen.toasts).toEqual([
-    'Saved source “One” in Harbour Analytics',
-    'Saved source “Two” in Harbour Analytics',
-  ])
-  // The listing is the mod's own, and is made once.
-  expect(seen.asked).toEqual([{ tool: 'list_contexts' }])
-
-})
-
-test('two contexts of one name are told apart by their ids', async ($, on) => {
-  const seen = engine(on, { texts: { list_contexts: CONTEXTS.replace('**Harbour Sandbox**', '**Harbour Analytics**') } })
-  await call($, { tool: 'mcp__plugin_pensieve_pensieve__save_data', title: 'One', content: 'a', context_id: 4242 })
-  expect(seen.toasts).toEqual(['Saved source “One” in Harbour Analytics (4242)'])
-})
-
 test('the briefing names the context the conversation is saved to', async ($, on) => {
   engine(on)
   const id = 'session-1'
@@ -422,20 +389,13 @@ function placed(id: string, surface: (typeof SURFACES)[number] = 'terminal') {
   return { plugin: 'pensieve', component: 'Placed', surface, props: { id, plugin: 'pensieve' } } as const
 }
 
-test('a write joins the row under its answer, with the link it returned', async ($, on) => {
-  const seen = engine(on, { texts: { [SAVE]: 'Saved [Pricing decision](https://app.pensieve.uk/r/4242/data/9).' } })
+test('a turn without a returned source has no sources row or save toast', async ($, on) => {
+  const seen = engine(on, { texts: { [READ]: 'No readable Page matched.' } })
+  await call($, { tool: READ, identifier: 'page:23' })
   await call($, { tool: SAVE, title: 'Pricing decision', content: 'We chose…', context_id: 4242 })
-  await call($, { tool: 'mcp__plugin_pensieve_pensieve__search', query: 'pricing' })
   await $.turn.complete(turn('t1'))
-  expect(seen.placed).toEqual(['sources-t1'])
-
-  const ui = await $.ui.mount(placed('sources-t1'))
-  expect((await ui.find({ type: 'Button', key: 'toggle:sources-t1' }))?.text).toBe('Searched Pensieve 1 time; opened nothing · saved 1 source ▸')
-  await ui.press({ key: 'toggle:sources-t1' })
-  expect(await ui.find({ type: 'Text', text: '“pricing”' })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: 'Saved source “Pricing decision” in context 4242' })).toBeDefined()
-  expect((await ui.find({ type: 'Link' }))?.props.href).toBe('https://app.pensieve.uk/r/4242/data/9')
-  await ui.unmount()
+  expect(seen.placed).toEqual([])
+  expect(seen.toasts).toEqual([])
 })
 
 test("the plugin's own /pensieve:status draws one card from what it answers", async ($, on) => {
@@ -698,7 +658,7 @@ async function show($: Engine, held: Held, reference: string, surface: 'terminal
   const tree = await $.ui.mount({ ...PANE, surface })
   await tree.press({ key: `open:${from}` })
   await tree.unmount()
-  const requestId = surface === 'terminal' ? 'pensieve-page' : `pensieve-page-${from.replace(':', '-')}`
+  const requestId = surface === 'terminal' ? 'pensieve-page' : `pensieve-page-4242-${from.replace(':', '-')}`
   if (!isPage) {
     if (read === undefined) {
       delete held.texts.read
@@ -751,7 +711,7 @@ test('the reader shows a Page by a read of its own, and pages through it', async
   await ui.press({ key: 'child:0' })
   expect(seen.asked).toEqual([{ tool: 'read', identifier: 'https://app.pensieve.uk/r/4242/page/21' }])
   await ui.press({ key: 'back' })
-  expect(seen.asked.at(-1)).toEqual({ tool: 'read', identifier: 'page:12', context_id: 4242 })
+  expect(seen.asked.at(-1)).toEqual({ tool: 'read', identifier: 'https://app.pensieve.uk/r/4242/page/12' })
 
   // A citation opens its source here too, by the same read; Back returns.
   await ui.press({ key: 'body', link: { href: 'https://app.pensieve.uk/r/4242/data/8841' } })
@@ -860,6 +820,25 @@ test('with no context known the tree pane offers the member\'s own, and remember
   }
 })
 
+test('the same Page number in two company trees opens each company’s own Page', async ($, on) => {
+  const texts = { get_tree: TREE, list_contexts: CONTEXTS, read: LONG_PAGE }
+  const seen = engine(on, { texts })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    for (const id of [4242, 4243]) {
+      texts.read = LONG_PAGE.replaceAll('/4242/', `/${id}/`).replace('# Pricing and plans', `# Company ${id}`)
+      await run($, 'tree')
+      const ui = await $.ui.mount({ ...PANE, surface })
+      await ui.press({ key: `pick:${id}` })
+      seen.asked.length = 0
+      await ui.press({ key: 'open:page:12' })
+      expect(seen.asked).toEqual([{ tool: 'read', identifier: 'page:12', context_id: id }])
+      await ui.unmount()
+    }
+  }
+  expect(seen.open.map(one => one.title)).toContain('Company 4242')
+  expect(seen.open.map(one => one.title)).toContain('Company 4243')
+})
+
 test('a member with one context gets its tree at once', async ($, on) => {
   const seen = engine(on, { texts: { get_tree: TREE, list_contexts: ONE } })
   await run($, 'tree')
@@ -929,7 +908,7 @@ test('where the surface has tabs each item opens in a pane of its own, named for
   await show($, { texts }, 'page:22', 'desktop')
   // Two tabs beside the tree, each under its item's title, a long one cut to a tab's length.
   const tabs = () => seen.open.filter(one => one.id !== 'pensieve-tree')
-  expect(tabs().map(one => one.id)).toEqual(['pensieve-page-page-12', 'pensieve-page-page-22'])
+  expect(tabs().map(one => one.id)).toEqual(['pensieve-page-4242-page-12', 'pensieve-page-4242-page-22'])
   expect(tabs()[0]?.title).toBe('Pricing and plans')
   expect(tabs()[1]?.title).toMatch(/^Enterprise plan.{12}…$/)
 
@@ -938,16 +917,16 @@ test('where the surface has tabs each item opens in a pane of its own, named for
   await show($, { texts }, 'page:12', 'desktop')
   expect(reads(seen.asked)).toEqual([])
   expect(tabs()).toHaveLength(2)
-  expect(tabs()[0]).toMatchObject({ id: 'pensieve-page-page-12', isFocused: true })
+  expect(tabs()[0]).toMatchObject({ id: 'pensieve-page-4242-page-12', isFocused: true })
 
   // A link pressed in a tab opens in that tab, and its way back is its own.
-  const first = await $.ui.mount({ ...READER, requestId: 'pensieve-page-page-12', surface: 'desktop' })
+  const first = await $.ui.mount({ ...READER, requestId: 'pensieve-page-4242-page-12', surface: 'desktop' })
   texts.read = LONG_PAGE.replace('# Pricing and plans', '# Team plan')
   await first.press({ key: 'child:0' })
   expect(tabs()).toHaveLength(2)
   expect(tabs()[0]?.title).toBe('Team plan')
   expect(await first.find({ key: 'back' })).toBeDefined()
-  const second = await $.ui.mount({ ...READER, requestId: 'pensieve-page-page-22', surface: 'desktop' })
+  const second = await $.ui.mount({ ...READER, requestId: 'pensieve-page-4242-page-22', surface: 'desktop' })
   expect(await second.find({ key: 'back' })).toBeUndefined()
   await second.unmount()
 

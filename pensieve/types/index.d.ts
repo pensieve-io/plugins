@@ -25,12 +25,6 @@ export type PensieveCapture = {
   fields: [name: string, value: string][]
 }
 
-/** A write the turn made: its one-line account, and the link the tool returned. */
-export type PensieveWrite = { tool: string; line: string; link?: string }
-
-/** What one answer drew on: what it read, how many times it searched, what it wrote. */
-export type PensieveSources = { reads: PensieveRef[]; searches: number; writes: PensieveWrite[] }
-
 /** A title with the link the server gave for it, exactly as given. */
 export type PensieveLinked = { title: string; link: string }
 
@@ -96,8 +90,8 @@ declare module 'claude-code' {
       trail: Shaped<PensieveRef[]>
       /** The context the conversation's newest Pensieve call named. */
       lastContext: number | null
-      pending: Shaped<PensieveSources>
-      bands: Shaped<Record<string, PensieveSources>>
+      pending: Shaped<PensieveRef[]>
+      bands: Shaped<Record<string, PensieveRef[]>>
       server: string | null
       capture: Shaped<PensieveCapture>
       tree: Shaped<PensieveTree>

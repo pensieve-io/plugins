@@ -54,11 +54,8 @@ aside when it cannot draw, and Claude Code's own display takes its place.
   item in Pensieve. A source or Decision linked in it opens in the same pane,
   with a way back. The terminal has one reader pane; every other surface
   gives each Page opened from the tree or the sources line a tab of its own.
-- **Sources line:** after an answer that used Pensieve, one line counts the
-  Pages, sources and Decisions Claude read and what it wrote; open it to see
-  them.
-- **Save toast:** a short notice when Claude saves a source or proposes or
-  changes a Page.
+- **Sources line:** after a turn reads an identifiable Page or source, one
+  expandable line links to what Claude read.
 - **Status card:** `/pensieve:status`, `/pensieve:pause` and
   `/pensieve:resume` answer in a card that shows whether this conversation is
   being saved and to which context, with a button to pause or resume.

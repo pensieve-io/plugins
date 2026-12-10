@@ -21,9 +21,7 @@ import {
   parseTree,
   pensieveTool,
   refOfLink,
-  refsOfIdentifier,
   unwrap,
-  WRITE_TOOLS,
 } from './parse'
 import type { PensieveTool } from './parse'
 import {
@@ -37,13 +35,10 @@ import {
   fold,
   foldAt,
   seatOf,
-  writeLine,
 } from './views'
 
 const PANE = 'pensieve-tree'
 const READER = 'pensieve-page'
-// The link a write's result gives for what it wrote.
-const WRITE_LINK = /\]\((https:\/\/[^)\s]+)\)/
 const TRAIL_KEPT = 500
 const BANDS_KEPT = 50
 const BACK_KEPT = 20
@@ -89,13 +84,13 @@ function isReader(id: string): boolean {
 // The pane an item opens in. The terminal docks one pane, so every item shares
 // it; a surface with tabs gives each item its own, named for its reference, so
 // several stay open and an item asked for again is found where it is.
-function readerId(reference: string, hasTabs: boolean): string {
+function readerId(reference: string, contextId: number | null, hasTabs: boolean): string {
   if (!hasTabs) {
     return READER
   }
   const ref = refOfLink(reference, '')?.ref ?? reference
 
-  return `${READER}-${ref.replace(/[^A-Za-z0-9_-]+/g, '-')}`.slice(0, 64)
+  return `${READER}-${contextId ?? 'unknown'}-${ref.replace(/[^A-Za-z0-9_-]+/g, '-')}`.slice(0, 64)
 }
 
 // A reader pane's state goes with the pane, so a session of many tabs keeps
@@ -148,10 +143,10 @@ const trail = atom({ plugin: 'pensieve', key: 'trail' } as const, [], { shape: '
 const lastContext = atom({ plugin: 'pensieve', key: 'lastContext' } as const, null)
 const pending = atom(
   { plugin: 'pensieve', key: 'pending' } as const,
-  { reads: [], searches: 0, writes: [] },
-  { shape: 'sources-3' },
+  [],
+  { shape: 'sources-4' },
 )
-const bands = atom({ plugin: 'pensieve', key: 'bands' } as const, {}, { shape: 'bands-3' })
+const bands = atom({ plugin: 'pensieve', key: 'bands' } as const, {}, { shape: 'bands-4' })
 const server = atom({ plugin: 'pensieve', key: 'server' } as const, null)
 const capture = atom(
   { plugin: 'pensieve', key: 'capture' } as const,
@@ -230,25 +225,6 @@ function merge(list: readonly PensieveRef[], refs: readonly PensieveRef[]): Pens
   const isSame = (a: PensieveRef, b: PensieveRef) => a.ref === b.ref && a.contextId === b.contextId
 
   return [...list.filter(old => !refs.some(ref => isSame(old, ref))), ...refs].slice(-TRAIL_KEPT)
-}
-
-// What a write's one line or a later call needs of a call's arguments, never its prose.
-function pickArgs(input: Record<string, unknown>): Record<string, string | number> {
-  const kept: Record<string, string | number> = {}
-  const named = ['context_id', 'title', 'source_key', 'parent_id', 'page_id', 'author']
-  for (const key of [...named, 'winner_page_id', 'loser_page_id', 'new_parent_id']) {
-    const value = input[key]
-    if ((typeof value === 'string' && value !== '') || typeof value === 'number') {
-      kept[key] = value
-    }
-  }
-  for (const key of ['archive_reason', 'recursive']) {
-    if ((typeof input[key] === 'string' && input[key] !== '') || input[key] === true) {
-      kept[key] = 1
-    }
-  }
-
-  return kept
 }
 
 // Calls a Pensieve tool on the session's own connection for the mod itself,
@@ -337,39 +313,24 @@ async function recordCall(
   text: string,
 ): Promise<void> {
   await update($, server, () => tool.server)
-  const kept = { tool: tool.name, args: pickArgs(call.input) }
-  const named = kept.args.context_id
+  const named = call.input.context_id
   if (typeof named === 'number') {
     await update($, lastContext, () => named)
   }
-  if (tool.name === 'read') {
-    const read = parseRead(text)
-    const refs = read === null ? refsOfIdentifier(call.input.identifier) : [read]
-    await update($, trail, list => merge(list, refs))
-    if (call.isMain) {
-      await update($, pending, old => ({ ...old, reads: merge(old.reads, refs) }))
-    }
-  } else if (tool.name === 'search' && call.isMain) {
-    await update($, pending, old => ({ ...old, searches: old.searches + 1 }))
-  } else if (WRITE_TOOLS.includes(tool.name)) {
-    await resolveName($, kept.args.context_id)
-    const line = writeLine(kept, await read($, names))
-    const link = WRITE_LINK.exec(text)?.[1]
-    if (call.isMain) {
-      const write = { tool: tool.name, line, ...(link ? { link } : {}) }
-      await update($, pending, old => ({ ...old, writes: [...old.writes, write] }))
-    }
-    $.ui.toast(line)
-  }
+  if (tool.name !== 'read') return
+  const ref = parseRead(text)
+  if (ref === null) return
+  await update($, trail, list => merge(list, [ref]))
+  if (call.isMain) await update($, pending, list => merge(list, [ref]))
 }
 
-// Ends a turn's tally: an answer that read, searched or wrote to Pensieve gets one row.
+// Only place a row when the answer has references the member can open.
 async function closeTurn($: EngineInterface, turnId: string, hasAnswered: boolean): Promise<void> {
   const sources = await read($, pending)
-  if (sources.reads.length + sources.searches + sources.writes.length === 0) {
+  if (sources.length === 0) {
     return
   }
-  await update($, pending, () => ({ reads: [], searches: 0, writes: [] }))
+  await update($, pending, () => ([]))
   if (!hasAnswered) {
     return
   }
@@ -494,28 +455,19 @@ async function openPage(
   within: number | null = null,
 ): Promise<string | null> {
   const shown = await shownIn($, pane)
-  // An item already on show in its pane is brought forward, not read again.
-  if (turn === 'open' && shown.reference === reference && shown.error === null) {
-    return (await $.ui.open({ ...PANE_LOOK, id: pane, title: tabTitle(shown), focus: true })).isPlaced
-      ? null
-      : 'No pane can be shown here.'
-  }
   const linked = /\/r\/(\d+)\//.exec(reference)?.[1]
-  // A bare reference is read where the session's context is known to be,
-  // else where the tree it was opened from, or the item on show, is.
+  // The tree or source row owns a bare reference. A continuation belongs to the open item.
   const contextId =
-    linked === undefined ? ((await treeContext($)) ?? within ?? shown.contextId) : Number(linked)
-  const opened = await $.ui.open({ ...PANE_LOOK, id: pane, title: tabTitle(shown) })
-  if (!opened.isPlaced) {
-    return 'No pane can be shown here.'
-  }
-  // Only a link names a context of its own: a bare reference is read where the conversation is saved.
+    linked === undefined ? (within ?? shown.contextId ?? (await treeContext($))) : Number(linked)
+  const alreadyOpen = turn === 'open' && shown.reference === reference && shown.contextId === contextId && shown.error === null
+  const opened = await $.ui.open({ ...PANE_LOOK, id: pane, title: tabTitle(shown), ...(alreadyOpen ? { focus: true } : {}) })
+  if (!opened.isPlaced) return 'No pane can be shown here.'
   if (contextId !== null && isSecondCompany((await read($, capture)).contextId, contextId)) {
     const error = `Not opened: this conversation is saved to ${await savedTo($)}, and reading ${contextName(await read($, names), contextId)} could stop that.`
     await setShown($, pane, old => ({ ...old, isBusy: false, error }))
-
     return error
   }
+  if (alreadyOpen) return null
   await setShown($, pane, old => ({ ...old, isBusy: true, error: null }))
   try {
     const fetched = await callPensieve($, 'read', {
@@ -544,7 +496,7 @@ async function openPage(
       return null
     }
     const back =
-      turn === 'back' ? shown.back.slice(0, -1) : shown.reference === null ? [] : [...shown.back, shown.reference]
+      turn === 'back' ? shown.back.slice(0, -1) : shown.reference === null ? [] : [...shown.back, shown.link ?? shown.reference]
     // A Decision is known by its statement, which the read alone gives.
     const title = got.title ?? ''
     const loaded: PensievePage = {
@@ -877,7 +829,10 @@ export const register: Register = on => {
 
     return drawSources(ui, id, sources, (await read($, expanded)).includes(id), {
       onToggle: () => update($, expanded, open => (open.includes(id) ? open.filter(one => one !== id) : [...open, id])),
-      onOpen: one => openPage($, readerId(one.link ?? one.ref, e.surface !== 'terminal'), one.link ?? one.ref),
+      onOpen: async one => {
+        const contextId = one.contextId ?? (await treeContext($))
+        return openPage($, readerId(one.link ?? one.ref, contextId, e.surface !== 'terminal'), one.link ?? one.ref, 'open', contextId)
+      },
     })
   })
 
@@ -886,8 +841,10 @@ export const register: Register = on => {
       onToggle: (node, isOpen) => (isOpen ? closeBranch($, node) : loadBranch($, node)),
       onInsert: node => insertPage($, node),
       onPick: chosen => pickTree($, chosen),
-      onOpen: async node =>
-        openPage($, readerId(node.ref, e.surface !== 'terminal'), node.ref, 'open', (await read($, tree)).contextId),
+      onOpen: async node => {
+        const contextId = (await read($, tree)).contextId
+        return openPage($, readerId(node.ref, contextId, e.surface !== 'terminal'), node.ref, 'open', contextId)
+      },
       ...(hasOwnClose(e) ? { onClose: () => $.ui.close({ id: PANE }) } : {}),
     }),
   )
