@@ -1,5 +1,41 @@
 # Client hook probes
 
+## OpenAI plugin setup and skill discovery — 10 December 2026
+
+Installed the candidate from a local marketplace in two fresh, isolated Codex
+homes using the standalone CLI (0.175.0) and the Codex runtime bundled with
+ChatGPT desktop 26.1201.41126 (0.174.0-alpha.17). After install, `plugin/read`
+returned `pensieve:get-started` as the enabled onboarding skill on both. Each
+listed nine skills including tree and the capture controls, the Pensieve MCP
+server and the subagent hook.
+An uninstalled marketplace preview returned a null onboarding skill.
+
+The compatibility manifest uses `extensions.com.openai.onboardingSkill` and
+includes the skill's directory in `skills`. The two runtimes resolved its
+display metadata. This exercised package activation and discovery. It did not
+exercise the desktop setup button or render an MCP App in ChatGPT.
+
+The candidate subagent hook was also invoked directly for an actual paired
+Codex parent conversation. It returned its bound context. The earlier
+model-run test below used fixture pairing files.
+
+## Codex plugin primitives and subagent briefing — 9 December 2026
+
+Run by hand on **Codex CLI 0.175.0** against the real model, with a throwaway
+plugin in a separate `CODEX_HOME` (`codex exec`, hook trust bypassed). Not part
+of `probe_codex_hooks.py`, whose synthetic model has no subagent case.
+
+| Question | Observed |
+| --- | --- |
+| Can a plugin ship a subagent role? | No. A role file in the plugin's `agents/` folder, in Codex's TOML or Claude's Markdown, named by an `agents` manifest field, was not offered: `spawn_agent` had no role selector. The same TOML file in `$CODEX_HOME/agents/` was offered and followed. |
+| Which plugin hooks fire? | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SubagentStart`, `SubagentStop` and `Stop`. `PreToolUse` covers MCP tools (`mcp__<server>__<tool>`), the shell and the collaboration tools. |
+| Does `SubagentStart` `additionalContext` reach the subagent? | Yes. With `context_briefing.py --client codex` answering the hook from stand-in local state, the subagent named the bound context and its `context_id`. The hook's `session_id` is the parent's. |
+| Can `PreToolUse` refuse an MCP tool? | Yes. `permissionDecision: "deny"` blocked the call, the model was given the reason, and the server received nothing. The binary rejects `allow` without `updatedInput` and `ask` as unsupported. |
+
+So `hooks/codex.json` now registers `SubagentStart`, and the plugin ships no
+subagent role. Not probed: the Codex desktop app, and
+`PermissionRequest`.
+
 ## Subagent briefing and read-only approval — 9 December 2026
 
 `probe_claude_hooks.py` gained three cases and four checks, run on **Claude Code
@@ -18,9 +54,9 @@ The subagent case lets the model fixture call the built-in `Agent` tool with
 tools. The fixture's briefing reply now carries `context`, as a service does
 for `hook_revision` 2.
 
-Not probed: Codex. Its documentation lists `SubagentStart`, but the Codex
-fixture has no subagent case, so no Codex adapter was added. Desktop, Cowork and cloud
-sessions were not exercised.
+Not probed here: Codex, whose fixture has no subagent case (see the section
+above for its probe by hand). Desktop, Cowork and cloud sessions were not
+exercised.
 
 `claude plugin validate pensieve` passed with the new `evals/` directory, and `probe_codex_hooks_manifest.py` still found the plugin's
 hooks, MCP server and skills. One eval case was run once

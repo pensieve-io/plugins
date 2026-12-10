@@ -348,7 +348,7 @@ def run_hook(
         return {}
     session = conversation_id(payload.get("session_id"))
     if event == "SubagentStart":
-        return subagent_briefing(config, client, session) if session and client == "claude" else {}
+        return subagent_briefing(config, client, session) if session else {}
     if session is None:
         return failure(event, client, None)
     if event == "PreToolUse":

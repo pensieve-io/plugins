@@ -123,13 +123,16 @@ approval off. The helper only reads this file and does not require mode `0600`,
 since the member writes it by hand. Nothing else in the plugin reads or writes
 it.
 
-Codex has no `PreToolUse` adapter. Its documentation gives `allow` only as the
-carrier for `updatedInput`, not as a way past an approval, so it is unchanged.
+Codex has no `PreToolUse` adapter. Its hook can only refuse a call: Codex CLI
+0.175.0 rejects `allow` without `updatedInput` and `ask` as unsupported, so a
+hook cannot approve a read, so Codex is unchanged. Codex asks the member itself
+before a tool whose annotations mark it destructive, which Pensieve's Page
+tools are.
 
 ## Subagent briefing
 
-Claude Code runs `SubagentStart` when a subagent is spawned, with the parent's
-`session_id`. A subagent receives none of its parent's `SessionStart` or
+Claude Code and Codex run `SubagentStart` when a subagent is spawned, with the
+parent's `session_id`. A subagent receives none of its parent's `SessionStart` or
 `UserPromptSubmit` context. `context_briefing.py` answers with
 `hookSpecificOutput.additionalContext`: a fixed primer (`SUBAGENT_PRIMER`),
 which tells a subagent without Pensieve tools or a company question to ignore
@@ -145,8 +148,8 @@ receipt reader nor the capture reader can take it for a delivery or an
 attribution: both accept only `SessionStart` and `UserPromptSubmit` hook
 context outside a sidechain. Naming the bound context keeps a subagent's reads
 in it; capture still reads subagent transcripts and stops at a second company.
-Codex documents the same event; no adapter is registered for it, since no probe
-has established delivery there.
+Each client reads its own briefing state, so a conversation briefed in one is
+not briefed in the other.
 
 ## The hooks module's own fetches
 

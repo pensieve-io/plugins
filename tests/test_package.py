@@ -43,8 +43,17 @@ def test_manifests_resolve_the_installed_components():
     codex = read_json(PLUGIN / ".codex-plugin/plugin.json")
     assert claude["name"] == codex["name"] == "pensieve"
     assert "version" not in claude and "version" not in codex
-    for field in ("skills", "mcpServers", "hooks"):
+    for field in ("mcpServers", "hooks"):
         assert (PLUGIN / codex[field]).exists(), field
+    included = {PLUGIN / path for path in codex["skills"]}
+    shared = {path.parent for path in (PLUGIN / "skills").glob("*/SKILL.md")}
+    setup = PLUGIN / codex["extensions"]["com.openai"]["onboardingSkill"]
+    assert setup.is_file()
+    assert included == shared | {setup.parent}
+    for name in ("pause", "resume", "status", "tree", "get-started"):
+        skill = next(path for path in included if path.name == name)
+        metadata = yaml.safe_load((skill / "agents/openai.yaml").read_text())
+        assert metadata["policy"]["allow_implicit_invocation"] is False
     assert (PLUGIN / "hooks/hooks.json").is_file()
     # Codex 0.154.0's portable-root loader disables hooks. Keep the native
     # manifest until the package-reader probe proves the other format works.
@@ -122,8 +131,8 @@ def test_skills_have_valid_identity_and_a_visible_readme_entry():
             assert metadata["metadata"]["view"] == name
             assert metadata["disable-model-invocation"] is True
             assert "role" not in metadata["metadata"]
-            assert f"`/pensieve:{name}" in readme and f"`$pensieve:{name}`" in readme
-            assert f"/pensieve:{name}" in source and "**not**" in source
+            assert f"`/pensieve:{name}" in readme
+            assert f"/pensieve:{name}" in source
             assert f"'pensieve:{name}'" in (PLUGIN / "hooks/register.tsx").read_text()
         else:
             # A role, or the one skill that is neither a role nor a command.
@@ -152,9 +161,10 @@ def test_the_pause_commands_are_the_skills_the_hook_recognises():
 def test_host_adapters_use_command_briefing_and_preserve_capture(client, filename):
     hooks = read_json(PLUGIN / "hooks" / filename)["hooks"]
     expected = {"SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"}
-    # Claude names an expanded command in its own event; Codex has none.
-    assert set(hooks) == expected | {"PostToolUse"} | (
-        {"PreToolUse", "UserPromptExpansion", "SubagentStart"} if client == "claude" else set()
+    # Claude names an expanded command in its own event; Codex has none, and its
+    # `PreToolUse` can only refuse a call, so no Codex hook binds or approves one.
+    assert set(hooks) == expected | {"PostToolUse", "SubagentStart"} | (
+        {"PreToolUse", "UserPromptExpansion"} if client == "claude" else set()
     )
     flattened = [hook for entries in hooks.values() for entry in entries for hook in entry["hooks"]]
     assert all(hook["type"] == "command" for hook in flattened)
@@ -177,11 +187,11 @@ def test_host_adapters_use_command_briefing_and_preserve_capture(client, filenam
         assert binding["matcher"] == "^mcp__(" + "|".join(servers) + ")__.*$"
         assert re.fullmatch(binding["matcher"], "mcp__Pensieve__search")
         assert not re.fullmatch(binding["matcher"], "mcp__pensieve-dev__search")
-        # Every subagent type is briefed, from local state alone: no capture hook.
-        [subagent] = hooks["SubagentStart"]
-        assert "matcher" not in subagent
-        [briefing] = subagent["hooks"]
-        assert "context_briefing.py" in briefing["command"]
+    # Every subagent type is briefed, from local state alone: no capture hook.
+    [subagent] = hooks["SubagentStart"]
+    assert "matcher" not in subagent
+    [briefing] = subagent["hooks"]
+    assert "context_briefing.py" in briefing["command"]
     # Anchors watch the shell tool only, which both hosts name `Bash`.
     assert len(hooks["PostToolUse"]) == 1
     assert hooks["PostToolUse"][0]["matcher"] == "^Bash$"

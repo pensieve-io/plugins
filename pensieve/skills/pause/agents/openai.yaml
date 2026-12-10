@@ -1,0 +1,5 @@
+interface:
+  display_name: "Pause transcript saving"
+  short_description: "Pause Pensieve saving for this conversation."
+policy:
+  allow_implicit_invocation: false

@@ -21,8 +21,8 @@ This repository owns the installable plugin. Edit the files here directly:
   `hooks/codex.json` and none of these; a Claude Code build whose hooks API is older skips the
   module and still runs the command hooks.
 - `pensieve/scripts/context_briefing.py`: authenticated command hook, native MCP installation authorization and Claude call binding.
-  It also answers two local-only Claude hooks: approval of read-only tools and the subagent
-  briefing.
+  It also answers two local-only hooks: approval of read-only tools (Claude Code) and the
+  subagent briefing (Claude Code and Codex).
 - `pensieve/scripts/context_receipt.py`: bounded native delivery receipt recognition.
 - `pensieve/scripts/conversation_capture.py`: file checkpoints and immutable upload outbox.
 - `pensieve/scripts/capture_adapters.py` and `capture_state.py`: native parsing and shared capture phases.
@@ -34,9 +34,9 @@ This repository owns the installable plugin. Edit the files here directly:
   hosted skill catalogue when importing a revision into the application repository.
 - `pensieve/skills/tree`: the hooks module's own command, `/pensieve:tree`. A hooks module
   cannot register a command with a colon in its name, so it is a skill the module answers on
-  `UserPromptExpansion` before any agent runs; its file is read only where the module is not
-  loaded, and says so. It carries `metadata.view`, not `metadata.role`: keep it out of the
-  hosted skill catalogue too.
+  `UserPromptExpansion` before any agent runs; its file is read when the module is unavailable,
+  and then shows the tree through MCP. It carries `metadata.view`, not `metadata.role`: keep it
+  out of the hosted skill catalogue too.
 - `pensieve/scripts/capture_onboarding.py`: asks once, on an Approve/Deny page, whether to share transcripts; preferences are managed in Data → Connectors.
 - `pensieve/scripts/plugin_headers.py`: private proof generation/read, shared by hooks and MCP headers.
 - `pensieve/scripts/plugin_connection.py`: authenticated owner lookup and explicit connection reset.
@@ -78,6 +78,11 @@ conversation identity, accepted-context and privacy boundaries. Capture tests
 also cover account/company isolation, disabled intervals, private storage,
 stable retry receipts, full-spool recovery, indefinite receipts and deletion tombstones. Keep the README
 roster current when adding or removing a skill.
+
+The Codex manifest lists its supported skill directories explicitly. The tree
+skill also works through MCP when the Claude pane is unavailable. Keep OpenAI setup in `pensieve/openai-skills/get-started` so
+Claude and the hosted skills importer discover only the shared skills.
+Setup, tree and the capture commands use the OpenAI explicit-invocation policy.
 
 Use native host metadata. Codex's `interface` supplies artwork, descriptions,
 publisher details and starter prompts; Claude's manifest uses its own supported

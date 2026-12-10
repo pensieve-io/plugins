@@ -52,9 +52,18 @@ aside when it cannot draw, and Claude Code's own display takes its place.
   being saved and to which context, with a button to pause or resume.
 
 These need a Claude Code build that loads a plugin's hooks module. On an older
-build, and in Codex and the other clients, the rest of the plugin works as
-before and none of this is drawn: `/pensieve:tree` (`$pensieve:tree` in Codex)
-says so there.
+build the rest of the plugin works as before and none of this is drawn;
+`/pensieve:tree` then shows the tree in the conversation.
+
+## In Codex
+
+After installation, choose **Set up** in hosts that offer it, or invoke
+`$pensieve:get-started`. Pick your company and see a fact from its overview
+with the original citation. In an existing conversation, setup uses the company
+already selected.
+
+`$pensieve:tree` reads the selected company's top-level Page tree through MCP
+and shows the outline in the conversation.
 
 ## Install
 
@@ -200,7 +209,7 @@ loads it from the start; with several, a new conversation's briefing lists them
 and names the most recently used, until the agent opens one. A saved
 conversation goes to that context and stops saving if the agent uses a second.
 
-In Claude Code, a subagent does not receive its parent's briefing. When one
+In Claude Code and Codex, a subagent does not receive its parent's briefing. When one
 starts in a briefed conversation, a hook gives it the standing guidance and the
 context that conversation works in, from local state: no request is made and no
 company content is passed.

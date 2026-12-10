@@ -1,0 +1,5 @@
+interface:
+  display_name: "Check Pensieve status"
+  short_description: "Check the connection and transcript saving for this conversation."
+policy:
+  allow_implicit_invocation: false

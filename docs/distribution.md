@@ -151,9 +151,11 @@ submission.
    draft. Use a bundle from this repository; if importing skills with **Scan
    Tools**, first check that production's pinned skill snapshot matches the
    intended release.
-4. Check the imported package's OpenAI manifest, hook adapter, MCP target names,
-   helper and artwork. A skill import is not proof that the full hook package
-   was retained. Resolve any portal limitation before advertising full parity.
+4. For the public submission, include the remote MCP connection, skills and
+   artwork. OpenAI currently excludes lifecycle hooks and registered-app
+   mappings from public ZIP submissions. The Git marketplace package supplies
+   the native hooks for supported local clients. See the
+   [OpenAI submission guide](https://developers.openai.com/plugins/deploy/submission).
 5. Add listing copy, starter prompts, the test cases below, reviewer access,
    supported countries and the required attestations. Complete the tests before
    attesting that they passed.

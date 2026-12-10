@@ -1,0 +1,5 @@
+interface:
+  display_name: "Get started with Pensieve"
+  short_description: "Choose a company and open its cited overview."
+policy:
+  allow_implicit_invocation: false
