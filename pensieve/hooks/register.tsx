@@ -4,44 +4,14 @@ import type {
   Register,
 } from 'claude-code'
 
-import type {
-  PensieveCapture,
-  PensieveContext,
-  PensievePage,
-  PensieveRef,
-  PensieveTreeNode,
-} from '../types'
-import {
-  parseCapture,
-  imagesOf,
-  parseContexts,
-  parsePage,
-  pngSize,
-  parseRead,
-  parseTree,
-  pensieveTool,
-  refOfLink,
-  unwrap,
-} from './parse'
+import type { PensieveCapture, PensieveContext, PensieveRef, PensieveTree, PensieveTreeNode } from '../types'
+import { parseCapture, parseContexts, parseRead, parseTree, pensieveTool, unwrap } from './parse'
 import type { PensieveTool } from './parse'
-import {
-  drawIndicator,
-  drawPage,
-  drawPane,
-  drawReview,
-  drawSources,
-  drawStatus,
-  contextName,
-  fold,
-  foldAt,
-  seatOf,
-} from './views'
+import { drawIndicator, drawPane, drawSources, drawStatus, contextName, fold, foldAt, seatOf } from './views'
 
 const PANE = 'pensieve-tree'
-const READER = 'pensieve-page'
 const TRAIL_KEPT = 500
 const BANDS_KEPT = 50
-const BACK_KEPT = 20
 // How `$.mcp.call` may know the server: the plugin's own name, the claude.ai
 // connector's, a user-configured one. The name a tool call showed goes first.
 const SERVERS = [
@@ -54,87 +24,19 @@ const SERVERS = [
 ]
 // The id the engine gives a call a mod raised itself, never the model's.
 const MOD_CALL = 'toolu_plugin_'
-// What this mod fetches for itself, for a context's name and its two panes.
-const FETCHED = ['list_contexts', 'get_tree', 'read']
-// What the engine's prompt says of a write this mod sent to the person.
-const REVIEW_REASON = 'Review what will be written to Pensieve before it is saved.'
-// The writes that change what teammates read at once. A saved source and a
-// proposed Page wait on ingestion and curation, and are never reviewed.
-const REVIEWED = ['edit_page', 'merge_pages', 'move_page', 'delete_page']
-// The member's own switches, in the file the Pensieve plugin's hook reads
-// beside its credentials, and this mod's key in it.
-const SETTINGS = '.config/pensieve/settings.json'
-const SETTINGS_BYTES = 4096
-const REVIEW_KEY = 'review_page_changes'
-// What the model reads when the person declines a write.
-const REVIEW_DECLINED =
-  'The person reviewed this write to Pensieve and declined it. Do not retry it, or save the same content another way, unless they ask.'
+// What this mod fetches for itself, for a context's name and the tree pane.
+const FETCHED = ['list_contexts', 'get_tree']
 // What stands in the engine's own row once the status card shows the plugin's answer.
 const STATUS_SHOWN = 'Shown in the Pensieve status card above.'
-// The panes paint nothing under their bodies, so the terminal's own
+// The pane paints nothing under its body, so the terminal's own
 // background shows through in place of the engine's pane surface.
 const PANE_LOOK = { closeOnEscape: true, backgroundColor: 'transparent' } as const
-// A tab's label: the item's own title, cut so several tabs fit a row.
-const TAB_TITLE = 28
-
-function isReader(id: string): boolean {
-  return id === READER || id.startsWith(`${READER}-`)
-}
-
-// The pane an item opens in. The terminal docks one pane, so every item shares
-// it; a surface with tabs gives each item its own, named for its reference, so
-// several stay open and an item asked for again is found where it is.
-function readerId(reference: string, contextId: number | null, hasTabs: boolean): string {
-  if (!hasTabs) {
-    return READER
-  }
-  const ref = refOfLink(reference, '')?.ref ?? reference
-
-  return `${READER}-${contextId ?? 'unknown'}-${ref.replace(/[^A-Za-z0-9_-]+/g, '-')}`.slice(0, 64)
-}
-
-// A reader pane's state goes with the pane, so a session of many tabs keeps
-// only the open ones. A close something above refused leaves the pane and its state.
-async function forget($: EngineInterface, pane: string): Promise<void> {
-  if (!(await $.ui.panes()).some(one => one.id === pane)) {
-    await update($, pages, all => Object.fromEntries(Object.entries(all).filter(([id]) => id !== pane)))
-  }
-}
-
-// What a reader pane is called: the item's title, its kind until that is known.
-function tabTitle(shown: PensievePage): string {
-  const title = shown.title.trim()
-
-  return title === '' ? KIND_TITLE[shown.kind] : title.length > TAB_TITLE ? `${title.slice(0, TAB_TITLE - 1)}…` : title
-}
-
-const KIND_TITLE = { page: 'Page', data: 'Source', decision: 'Decision', other: 'Pensieve' }
-// A body that opens as the server's JSON envelope, or a list of its blocks, and not as prose.
-const ENVELOPE = /^\s*(\{\s*"(blocks|result|type)"\s*:|\[\s*\{\s*"type"\s*:)/
-// What the reader says of a read it cannot lay out, in place of the payload.
-const NOT_SHOWN = 'Could not show this here.'
-const NO_PAGE: PensievePage = {
-  reference: null,
-  contextId: null,
-  title: '',
-  kind: 'other',
-  breadcrumb: [],
-  facts: [],
-  images: [],
-  body: '',
-  children: [],
-  cursor: null,
-  isBusy: false,
-  error: null,
-  back: [],
-}
 const CAPTURE_COMMANDS = ['pensieve:status', 'pensieve:pause', 'pensieve:resume']
-// The plugin's own skills this module answers. A command's name takes no
-// colon (2.1.340), so a skill is what gives each the plugin's prefix; where
+// The plugin's own skill this module answers. A command's name takes no
+// colon (2.1.340), so a skill is what gives it the plugin's prefix; where
 // the module is not loaded the skill's file says so in its place.
 const TREE_COMMAND = 'pensieve:tree'
-const REVIEW_COMMAND = 'pensieve:review'
-const NO_TREE = { contextId: null, nodes: [], busy: null, error: null, choices: [], chosen: null }
+const NO_TREE: PensieveTree = { generation: 0, contextId: null, nodes: [], busy: null, error: null, choices: [] }
 // The server's own words for a conversation whose saving it stopped.
 const CAPTURE_STOPPED = 'Transcript saving is off for the rest of this conversation'
 
@@ -148,29 +50,19 @@ const pending = atom(
 )
 const bands = atom({ plugin: 'pensieve', key: 'bands' } as const, {}, { shape: 'bands-4' })
 const server = atom({ plugin: 'pensieve', key: 'server' } as const, null)
+const NO_CAPTURE: PensieveCapture = { saving: 'unknown', fields: [] }
 const capture = atom(
   { plugin: 'pensieve', key: 'capture' } as const,
-  { saving: 'unknown', fields: [] },
+  NO_CAPTURE,
   { shape: 'capture-2' },
 )
 const tree = atom(
   { plugin: 'pensieve', key: 'tree' } as const,
   NO_TREE,
-  { shape: 'tree-3' },
+  { shape: 'tree-4' },
 )
 const fetches = atom({ plugin: 'pensieve', key: 'fetches' } as const, 0)
-// What each open reader pane shows, by the pane's id; a pane's entry goes as it closes.
-const pages = atom({ plugin: 'pensieve', key: 'pages' } as const, {}, { shape: 'pages-1' })
-
-async function shownIn($: EngineInterface, pane: string): Promise<PensievePage> {
-  return (await read($, pages))[pane] ?? NO_PAGE
-}
-
-function setShown($: EngineInterface, pane: string, change: (old: PensievePage) => PensievePage): Promise<unknown> {
-  return update($, pages, all => ({ ...all, [pane]: change(all[pane] ?? NO_PAGE) }))
-}
 const expanded = atom({ plugin: 'pensieve', key: 'expanded' } as const, [])
-const reviews = atom({ plugin: 'pensieve', key: 'reviews' } as const, {})
 const relayed = atom({ plugin: 'pensieve', key: 'relayed' } as const, null)
 const names = atom({ plugin: 'pensieve', key: 'names' } as const, {})
 const isListed = atom({ plugin: 'pensieve', key: 'isListed' } as const, false)
@@ -199,7 +91,7 @@ async function resolveName($: EngineInterface, contextId: unknown): Promise<void
     return
   }
   try {
-    const contexts = parseContexts((await callPensieve($, 'list_contexts', {})).text)
+    const contexts = parseContexts(await callPensieve($, 'list_contexts', {}))
     if (contexts !== null) {
       await learnNames($, contexts)
     }
@@ -215,12 +107,6 @@ async function savedTo($: EngineInterface): Promise<string | undefined> {
   return known.contextId === undefined ? known.context : contextName(await read($, names), known.contextId)
 }
 
-// Whether `contextId` is another company than the one this conversation is
-// saved to. The Pensieve server stops saving a conversation at its second.
-function isSecondCompany(saved: number | undefined, contextId: number): boolean {
-  return saved !== undefined && saved !== contextId
-}
-
 function merge(list: readonly PensieveRef[], refs: readonly PensieveRef[]): PensieveRef[] {
   const isSame = (a: PensieveRef, b: PensieveRef) => a.ref === b.ref && a.contextId === b.contextId
 
@@ -228,14 +114,10 @@ function merge(list: readonly PensieveRef[], refs: readonly PensieveRef[]): Pens
 }
 
 // Calls a Pensieve tool on the session's own connection for the mod itself,
-// and answers its text and the images that came with it. The
-// count of fetches in flight is how the `classic.PreToolUse` hook knows a call
-// is the mod's own and not the conversation's.
-async function callPensieve(
-  $: EngineInterface,
-  tool: string,
-  args: Record<string, unknown>,
-): Promise<{ text: string; images: string[] }> {
+// and answers its text. The count of fetches in flight is how the
+// `classic.PreToolUse` hook knows a call is the mod's own and not the
+// conversation's.
+async function callPensieve($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<string> {
   const known = await read($, server)
   let failure: unknown = new Error('Pensieve is not connected in this session.')
   await update($, fetches, count => count + 1)
@@ -254,7 +136,7 @@ async function callPensieve(
         throw new Error(text ?? 'Pensieve returned nothing.')
       }
 
-      return { text, images: imagesOf(result.content) }
+      return text
     }
   } finally {
     await update($, fetches, count => Math.max(0, count - 1))
@@ -263,16 +145,22 @@ async function callPensieve(
 }
 
 async function setCapture($: EngineInterface, known: Partial<PensieveCapture>): Promise<void> {
-  // The plugin names a context "Name - id": the id is kept, and the name shown.
-  const stated = /^(.+) - (\d+)$/.exec(known.context ?? '')
-  if (stated?.[1] && stated[2]) {
-    const [, name, id] = stated
-    await update($, names, old => (old[id] === undefined ? { ...old, [id]: name } : old))
-    await update($, capture, old => ({ ...old, ...known, context: name, contextId: Number(id) }))
+  // The plugin names a context "Name - id", or by its id alone where it holds
+  // no name: the id is kept either way, and the name shown where there is one.
+  const stated = /^(?:(.+) - )?(\d+)$/.exec(known.context ?? '')
+  if (stated?.[2] === undefined) {
+    await update($, capture, old => ({ ...old, ...known }))
 
     return
   }
-  await update($, capture, old => ({ ...old, ...known }))
+  const [, name, id] = stated
+  const { context: _, ...rest } = known
+  await update($, capture, old => ({ ...old, ...rest, ...(name ? { context: name } : {}), contextId: Number(id) }))
+  if (name) {
+    await update($, names, old => (old[id] === undefined ? { ...old, [id]: name } : old))
+  } else {
+    await resolveName($, Number(id))
+  }
 }
 
 // A context the briefing gave by id: named by the briefing where it says, else by one listing.
@@ -341,10 +229,9 @@ async function closeTurn($: EngineInterface, turnId: string, hasAnswered: boolea
   await $.ui.place({ id })
 }
 
-// The context a pane fetch names: the one this conversation is saved to, so
-// a pane's own fetch is never its second company. Where that is not known,
-// the one the session's newest Pensieve call named, else none (the server
-// then uses the member's only one).
+// The context the tree pane shows: the one this conversation is saved to, so
+// the pane's own fetch is never its second company. Where that is not known,
+// the one the session's newest Pensieve call named, else none.
 async function treeContext($: EngineInterface): Promise<number | null> {
   const saved = (await read($, capture)).contextId
   if (saved !== undefined) {
@@ -354,29 +241,42 @@ async function treeContext($: EngineInterface): Promise<number | null> {
   return read($, lastContext)
 }
 
+// Changes the tree only while it is still the one `generation` names. Each
+// opening of the pane and each context picked starts a new generation, so a
+// fetch that lands late never writes one company's rows into another's tree.
+function changeTree($: EngineInterface, generation: number, change: (old: PensieveTree) => PensieveTree): Promise<unknown> {
+  return update($, tree, old => (old.generation === generation ? change(old) : old))
+}
+
 // Fetches one branch, two levels as the server returns them, and splices it
 // in under its parent. Nothing walks the tree: a branch is fetched when asked.
 async function loadBranch($: EngineInterface, parent: PensieveTreeNode | null): Promise<void> {
-  // A context the session knows comes before one picked in the pane.
-  const contextId = (await treeContext($)) ?? (await read($, tree)).chosen
-  await update($, tree, old => ({ ...old, contextId, busy: parent?.ref ?? 'root', error: null }))
+  const { generation, contextId } = await read($, tree)
+  if (contextId === null) {
+    return
+  }
+  await changeTree($, generation, old => ({ ...old, busy: parent?.ref ?? 'root', error: null }))
   try {
     const fetched = await callPensieve($, 'get_tree', {
       include_summaries: false,
-      ...(contextId === null ? {} : { context_id: contextId }),
+      context_id: contextId,
       ...(parent === null ? {} : { parent: parent.ref }),
     })
-    const whole = parseTree(fetched.text)
+    const whole = parseTree(fetched)
     if (whole === null) {
       throw new Error('Could not read the Page tree.')
     }
     // One level at a time: the levels beneath open when their own branch is opened.
     const outline = foldAt(whole, 1)
-    await update($, tree, old => {
-      const at = parent === null ? -1 : old.nodes.findIndex(node => node.ref === parent.ref)
-      const held = old.nodes[at]
-      if (held === undefined) {
+    await changeTree($, generation, old => {
+      if (parent === null) {
         return { ...old, nodes: outline, busy: null }
+      }
+      const at = old.nodes.findIndex(node => node.ref === parent.ref)
+      const held = old.nodes[at]
+      // The row went while its branch was fetched: there is nowhere to put it.
+      if (held === undefined) {
+        return { ...old, busy: null }
       }
       const after = old.nodes.findIndex((node, index) => index > at && node.depth <= held.depth)
       const branch = outline.slice(1).map(node => ({ ...node, depth: node.depth + held.depth }))
@@ -393,7 +293,7 @@ async function loadBranch($: EngineInterface, parent: PensieveTreeNode | null): 
       }
     })
   } catch (error) {
-    await update($, tree, old => ({ ...old, busy: null, error: message(error) }))
+    await changeTree($, generation, old => ({ ...old, busy: null, error: message(error) }))
   }
 }
 
@@ -407,13 +307,6 @@ async function closeBranch($: EngineInterface, parent: PensieveTreeNode): Promis
   }))
 }
 
-async function addToPrompt($: EngineInterface, text: string): Promise<void> {
-  const filled = await $.prompt.fill({ text: `${text} `, mode: 'insert' })
-  if (!filled.isFilled) {
-    $.ui.toast('Could not add to the prompt.')
-  }
-}
-
 // Puts a Page in the prompt by the link a read of it returned, exactly as
 // the server sent it. A Page not read goes in by the reference the tree
 // gave, never a link built here.
@@ -424,7 +317,10 @@ async function insertPage($: EngineInterface, node: PensieveTreeNode): Promise<v
   )?.link
   const where = contextId === null ? '' : `, context_id ${contextId}`
   const text = link === undefined ? `“${node.title}” (${node.ref}${where})` : `[${node.title}](${link})`
-  await addToPrompt($, text)
+  const filled = await $.prompt.fill({ text: `${text} `, mode: 'insert' })
+  if (!filled.isFilled) {
+    $.ui.toast('Could not add to the prompt.')
+  }
 }
 
 // /pensieve:status, :pause and :resume belong to the Pensieve plugin, whose
@@ -444,148 +340,24 @@ async function runPlugin($: EngineInterface, command: string): Promise<void> {
   }
 }
 
-// Shows one Page in the reader pane, by the mod's own read: it binds nothing
-// and joins no trail. `turn` says how the pane got here: a new Page, the one
-// before, or the next window of this one. Answers why not, or null once shown.
-async function openPage(
-  $: EngineInterface,
-  pane: string,
-  reference: string,
-  turn: 'open' | 'back' | 'more' = 'open',
-  within: number | null = null,
-): Promise<string | null> {
-  const shown = await shownIn($, pane)
-  const linked = /\/r\/(\d+)\//.exec(reference)?.[1]
-  // The tree or source row owns a bare reference. A continuation belongs to the open item.
-  const contextId =
-    linked === undefined ? (within ?? shown.contextId ?? (await treeContext($))) : Number(linked)
-  const alreadyOpen = turn === 'open' && shown.reference === reference && shown.contextId === contextId && shown.error === null
-  const opened = await $.ui.open({ ...PANE_LOOK, id: pane, title: tabTitle(shown), ...(alreadyOpen ? { focus: true } : {}) })
-  if (!opened.isPlaced) return 'No pane can be shown here.'
-  if (contextId !== null && isSecondCompany((await read($, capture)).contextId, contextId)) {
-    const error = `Not opened: this conversation is saved to ${await savedTo($)}, and reading ${contextName(await read($, names), contextId)} could stop that.`
-    await setShown($, pane, old => ({ ...old, isBusy: false, error }))
-    return error
-  }
-  if (alreadyOpen) return null
-  await setShown($, pane, old => ({ ...old, isBusy: true, error: null }))
-  try {
-    const fetched = await callPensieve($, 'read', {
-      identifier: reference,
-      // A link carries its own context; a bare reference needs it named.
-      ...(linked !== undefined || contextId === null ? {} : { context_id: contextId }),
-      ...(turn === 'more' && shown.cursor !== null ? { cursor: shown.cursor } : {}),
-    })
-    const got = parsePage(fetched.text, turn === 'more' ? shown.kind : undefined)
-    // A body that is still the server's envelope is never shown as it came.
-    if (ENVELOPE.test(got.body)) {
-      throw new Error(NOT_SHOWN)
-    }
-    const images = await sized($, fetched.images)
-    const link = got.link
-    if (turn === 'more') {
-      await setShown($, pane, old => ({
-        ...old,
-        body: got.body,
-        images,
-        children: got.children.length > 0 ? got.children : old.children,
-        cursor: got.cursor,
-        isBusy: false,
-      }))
-
-      return null
-    }
-    const back =
-      turn === 'back' ? shown.back.slice(0, -1) : shown.reference === null ? [] : [...shown.back, shown.link ?? shown.reference]
-    // A Decision is known by its statement, which the read alone gives.
-    const title = got.title ?? ''
-    const loaded: PensievePage = {
-      reference,
-      contextId: got.contextId ?? contextId,
-      title,
-      ...(link ? { link } : {}),
-      kind: got.kind,
-      breadcrumb: got.breadcrumb,
-      ...(got.purpose ? { purpose: got.purpose } : {}),
-      facts: got.facts,
-      ...(got.restricted ? { restricted: got.restricted } : {}),
-      ...(got.native ? { native: got.native } : {}),
-      images,
-      body: got.body,
-      children: got.children,
-      cursor: got.cursor,
-      isBusy: false,
-      error: null,
-      back: back.slice(-BACK_KEPT),
-    }
-    await setShown($, pane, () => loaded)
-    await $.ui.open({ ...PANE_LOOK, id: pane, title: tabTitle(loaded) })
-
-    return null
-  } catch (error) {
-    // What stays on screen is what was open; a first open that failed keeps its link to the app.
-    const link = /^https:\/\//.test(reference) ? reference : undefined
-    await setShown($, pane, old => ({
-      ...old,
-      ...(old.reference === null && link ? { reference, link } : {}),
-      isBusy: false,
-      error: message(error),
-    }))
-
-    return message(error)
-  }
-}
-
-// The pixel size of each image the engine saved, read from the file's head;
-// one whose size cannot be read is left to its link.
-async function sized($: EngineInterface, files: readonly string[]): Promise<PensievePage['images']> {
-  const images: PensievePage['images'] = []
-  for (const file of files) {
-    try {
-      const size = pngSize((await $.fs.read(file, { as: 'bytes', length: 24 })).base64)
-      if (size === null) {
-        break
-      }
-      images.push({ file, ...size })
-    } catch {
-      // The images are matched to the body by order, so none past a gap is drawn.
-      break
-    }
-  }
-
-  return images
-}
-
-async function insertShown($: EngineInterface, pane: string): Promise<void> {
-  const shown = await shownIn($, pane)
-  const text = shown.link === undefined ? `“${shown.title}” (${shown.reference})` : `[${shown.title}](${shown.link})`
-  await addToPrompt($, text)
-}
-
-// Opens the tree pane at the whole tree. Where the session knows no context
-// the pane offers the member's own: the one picked is the pane's alone, held
-// until it is next opened, and told to nothing else. A member with one
-// context has nothing to pick.
+// Opens the tree pane at the whole tree of the conversation's context. Where
+// the session knows no context the pane offers the member's own: the one
+// picked is the pane's alone, held until it is next opened, and told to
+// nothing else. A member with one context has nothing to pick.
 async function openTree($: EngineInterface): Promise<boolean> {
   const opened = await $.ui.open({ ...PANE_LOOK, id: PANE, title: 'Page tree', focus: true })
-  await update($, tree, () => NO_TREE)
-  if ((await treeContext($)) === null) {
-    const contexts = await callPensieve($, 'list_contexts', {}).then(
-      listed => parseContexts(listed.text),
-      () => null,
-    )
+  const known = await treeContext($)
+  const { generation } = await update($, tree, old => ({ ...NO_TREE, generation: old.generation + 1, contextId: known }))
+  if (known === null) {
+    const contexts = await callPensieve($, 'list_contexts', {}).then(parseContexts, () => null)
     if (contexts === null) {
-      await update($, tree, old => ({ ...old, error: 'Could not list your contexts.' }))
+      await changeTree($, generation, old => ({ ...old, error: 'Could not list your contexts.' }))
 
       return opened.isPlaced
     }
     await learnNames($, contexts)
-    if (contexts.length > 1) {
-      await update($, tree, old => ({ ...old, choices: contexts }))
-
-      return opened.isPlaced
-    }
-    await update($, tree, old => ({ ...old, chosen: contexts[0]?.id ?? null }))
+    const only = contexts.length === 1 ? contexts[0] : undefined
+    await changeTree($, generation, old => (only === undefined ? { ...old, choices: contexts } : { ...old, contextId: only.id }))
   }
   await loadBranch($, null)
 
@@ -594,89 +366,18 @@ async function openTree($: EngineInterface): Promise<boolean> {
 
 // Shows the tree of the context picked in the pane.
 async function pickTree($: EngineInterface, chosen: number): Promise<void> {
-  await update($, tree, () => ({ ...NO_TREE, chosen }))
+  await update($, tree, old => ({ ...NO_TREE, generation: old.generation + 1, contextId: chosen }))
   await loadBranch($, null)
 }
 
-// The member's settings file as it stands: its keys, `{}` where there is no
-// file, null where it cannot be read as an object (which nothing overwrites).
-async function readSettings($: EngineInterface): Promise<{ path: string; keys: Record<string, unknown> | null }> {
-  const path = `${(await $.env.get('HOME')) ?? ''}/${SETTINGS}`
-  try {
-    if (!(await $.fs.exists(path))) {
-      return { path, keys: {} }
-    }
-    const kept: unknown = JSON.parse(await $.fs.read(path, { as: 'text', length: SETTINGS_BYTES }))
-
-    return { path, keys: typeof kept === 'object' && kept !== null && !Array.isArray(kept) ? { ...kept } : null }
-  } catch {
-    return { path, keys: null }
-  }
-}
-
-// Whether the member asked to review Page changes. Read at each check, so a
-// change applies at once; anything but a plain `true` there is off.
-async function isReviewOn($: EngineInterface): Promise<boolean> {
-  return (await readSettings($)).keys?.[REVIEW_KEY] === true
-}
-
-// /pensieve:review on|off writes the member's switch, keeping the file's
-// other keys; alone, it says which it is. Answers the line to show.
-async function setReview($: EngineInterface, asked: string): Promise<string> {
-  const { path, keys } = await readSettings($)
-  const isOn = keys?.[REVIEW_KEY] === true
-  const what = 'edits, merges, moves and deletions of Pages'
-  if (asked !== 'on' && asked !== 'off') {
-    return isOn
-      ? `Review is on for ${what}. /pensieve:review off turns it off.`
-      : `Review is off for ${what}. /pensieve:review on turns it on.`
-  }
-  const line = `"${REVIEW_KEY}": ${asked === 'on'}`
-  if (keys === null) {
-    return `Could not read ${path}, so it was left as it is. Add ${line} to it by hand.`
-  }
-  try {
-    await $.fs.write(path, `${JSON.stringify({ ...keys, [REVIEW_KEY]: asked === 'on' }, null, 2)}\n`)
-  } catch (error) {
-    return `Could not write ${path}: ${message(error)}. Add ${line} to it by hand.`
-  }
-
-  return asked === 'on' ? `Review is on for ${what}, in every session.` : `Review is off for ${what}.`
-}
-
-// Puts one write to the person in a pane of its own and waits for them, with
-// no time limit: a write that waits is right, one that runs unread is not.
-// Answers their choice, or null where no pane could ask (none placed, or the
-// mod unloaded while it waited), which leaves the call to the engine.
-async function reviewWrite(
-  $: EngineInterface,
-  callId: string,
-  tool: string,
-  input: Record<string, unknown>,
-): Promise<'save' | 'skip' | null> {
-  const id = `review-${callId.replace(/[^A-Za-z0-9_-]/g, '').slice(-48)}`
-  const pane = { ...PANE_LOOK, id, title: 'Review', focus: true } as const
-  await update($, reviews, old => ({ ...old, [id]: { tool, input } }))
-  await resolveName($, input.context_id)
-  try {
-    // Opened first without waiting: a pane left undrawn would never be answered.
-    if (!(await $.ui.open(pane)).isPlaced) {
-      await $.ui.close({ id })
-
-      return null
-    }
-    const closed = await $.ui.open({ ...pane, wait: true })
-    if (!closed.isPlaced || closed.origin?.kind === 'unload') {
-      return null
-    }
-
-    // Skip, Escape and the close mark all decline.
-    return closed.value === 'save' ? 'save' : 'skip'
-  } catch {
-    return null
-  } finally {
-    await update($, reviews, old => Object.fromEntries(Object.entries(old).filter(([key]) => key !== id)))
-  }
+// A new conversation in the same session (`/clear`) is saved, and may work,
+// somewhere else: what was known of the old one is not carried into it.
+async function forgetConversation($: EngineInterface): Promise<void> {
+  await update($, capture, () => NO_CAPTURE)
+  await update($, lastContext, () => null)
+  await update($, pending, () => [])
+  await update($, trail, () => [])
+  await update($, tree, old => ({ ...NO_TREE, generation: old.generation + 1 }))
 }
 
 // The engine's own close mark does nothing on a pane docked in the terminal
@@ -686,12 +387,18 @@ function hasOwnClose(e: { surface: string; props: { placement?: string } }): boo
 }
 
 export const register: Register = on => {
+  // Every tool call passes here, since a matcher on the tool's name is more
+  // than the compiler can narrow (TS2589 with MCP tools connected). Any call
+  // but Pensieve's goes straight on.
   on('tool.call', async ($, e, next) => {
     const tool = pensieveTool(String(e.tool))
+    if (tool === null) {
+      return next(e)
+    }
     const ran = await next(e)
     // A call a mod raised is not the conversation's: it joins no trail, no
     // sources row, and names no context for the tree pane.
-    if (tool === null || e.tool_use_id.startsWith(MOD_CALL) || ran.deny !== undefined || ran.isError === true) {
+    if (e.tool_use_id.startsWith(MOD_CALL) || ran.deny !== undefined || ran.isError === true) {
       return ran
     }
     const text = unwrap(ran.text ?? ran.result)
@@ -723,41 +430,6 @@ export const register: Register = on => {
     return isOwn ? {} : next(e)
   }).catch(($, e, next) => next(e))
 
-  // A model's write to Pensieve is put to the person once, in every mode, in a
-  // pane that shows what will be written. Its answer stands in place of the
-  // engine's own prompt, so nobody is asked twice.
-  on('tool.check', async ($, e, next) => {
-    const verdict = await next(e)
-    const tool = pensieveTool(String(e.tool))
-    const input = e.input
-    // Nothing to review: not a write, not the model's own real call, already
-    // refused, or nobody here to answer (`-p`, a host, an agent's loop).
-    if (
-      tool === null ||
-      !REVIEWED.includes(tool.name) ||
-      verdict.decision === 'deny' ||
-      e.approver !== 'person' ||
-      e.agentId !== undefined ||
-      e.tool_use_id === undefined ||
-      e.tool_use_id.startsWith(MOD_CALL) ||
-      typeof input !== 'object' ||
-      input === null ||
-      !(await isReviewOn($))
-    ) {
-      return verdict
-    }
-    const answer = await reviewWrite($, e.tool_use_id, tool.name, { ...input })
-    if (answer === 'save') {
-      return { decision: 'allow', reason: 'The person reviewed this write and chose Save.' }
-    }
-    if (answer === 'skip') {
-      return { decision: 'deny', reason: REVIEW_DECLINED }
-    }
-
-    // No pane here: the engine's prompt asks, with the short form above it.
-    return verdict.decision === 'allow' ? { decision: 'ask', reason: REVIEW_REASON } : verdict
-  }).catch(($, e, next) => next(e))
-
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId === undefined) {
@@ -783,33 +455,6 @@ export const register: Register = on => {
     return drawIndicator($.ui.resolve(e), known, await savedTo($), e.props.floatColumns)
   })
 
-  on('ui.render', { component: 'Ask' }, async ($, e, next) => {
-    const beneath = await next(e)
-    const tool = pensieveTool(e.props.tool)
-    const input = e.props.input
-    const isReviewed = tool !== null && REVIEWED.includes(tool.name)
-    if (!isReviewed || typeof input !== 'object' || input === null || !(await isReviewOn($))) {
-      return beneath
-    }
-
-    return drawReview($.ui.resolve(e), tool.name, { ...input }, { beneath }, await read($, names)) ?? beneath
-  })
-
-  on('ui.render', { component: 'Pane' }, async ($, e, next) => {
-    const id = e.requestId ?? ''
-    const held = (await read($, reviews))[id]
-    if (held === undefined) {
-      return next(e)
-    }
-    const actions = {
-      onSave: () => $.ui.close({ id, value: 'save' }),
-      onSkip: () => $.ui.close({ id, value: 'skip' }),
-    }
-    const drawn = drawReview($.ui.resolve(e), held.tool, held.input, { actions, seat: seatOf(e.props, e.surface) }, await read($, names))
-
-    return drawn ?? next(e)
-  })
-
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
     if (e.props.plugin !== $.plugin.name) {
       return next(e)
@@ -827,13 +472,9 @@ export const register: Register = on => {
       return next(e)
     }
 
-    return drawSources(ui, id, sources, (await read($, expanded)).includes(id), {
-      onToggle: () => update($, expanded, open => (open.includes(id) ? open.filter(one => one !== id) : [...open, id])),
-      onOpen: async one => {
-        const contextId = one.contextId ?? (await treeContext($))
-        return openPage($, readerId(one.link ?? one.ref, contextId, e.surface !== 'terminal'), one.link ?? one.ref, 'open', contextId)
-      },
-    })
+    return drawSources(ui, id, sources, (await read($, expanded)).includes(id), () =>
+      update($, expanded, open => (open.includes(id) ? open.filter(one => one !== id) : [...open, id])),
+    )
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) =>
@@ -841,52 +482,17 @@ export const register: Register = on => {
       onToggle: (node, isOpen) => (isOpen ? closeBranch($, node) : loadBranch($, node)),
       onInsert: node => insertPage($, node),
       onPick: chosen => pickTree($, chosen),
-      onOpen: async node => {
-        const contextId = (await read($, tree)).contextId
-        return openPage($, readerId(node.ref, contextId, e.surface !== 'terminal'), node.ref, 'open', contextId)
-      },
       ...(hasOwnClose(e) ? { onClose: () => $.ui.close({ id: PANE }) } : {}),
     }),
   )
 
-  on('ui.render', { component: 'Pane' }, async ($, e, next) => {
-    const pane = e.requestId ?? ''
-    if (!isReader(pane)) {
-      return next(e)
-    }
-
-    // What a link in the pane opens stays in the pane: each tab keeps its own way back.
-    return drawPage($.ui.resolve(e), await shownIn($, pane), seatOf(e.props, e.surface), {
-      onOpen: reference => openPage($, pane, reference),
-      onMore: async () => openPage($, pane, (await shownIn($, pane)).reference ?? '', 'more'),
-      onBack: async () => openPage($, pane, (await shownIn($, pane)).back.at(-1) ?? '', 'back'),
-      onInsert: () => insertShown($, pane),
-      ...(hasOwnClose(e) ? { onClose: () => $.ui.close({ id: pane }).then(() => forget($, pane)) } : {}),
-    })
-  })
-
-  // The person's own close of a reader pane; the pane's own Close button forgets it itself.
-  on('ui.close', async ($, e, next) => {
-    const closed = await next(e)
-    if (isReader(e.id)) {
-      await forget($, e.id)
-    }
-
-    return closed
-  })
-
   on('classic.UserPromptExpansion', async ($, e, next) => {
     const answered = await next(e)
-    // The module's own commands: answered here, so the skill's file is never read.
-    if (answered.block === undefined && e.expansion_type === 'slash_command') {
-      if (e.command_name === TREE_COMMAND) {
-        const block = (await openTree($)) ? 'The Page tree is open.' : 'No pane can be shown here.'
+    // The module's own command: answered here, so the skill's file is never read.
+    if (answered.block === undefined && e.expansion_type === 'slash_command' && e.command_name === TREE_COMMAND) {
+      const block = (await openTree($)) ? 'The Page tree is open.' : 'No pane can be shown here.'
 
-        return { ...answered, block, suppressOriginalPrompt: true }
-      }
-      if (e.command_name === REVIEW_COMMAND) {
-        return { ...answered, block: await setReview($, e.command_args.trim().toLowerCase()), suppressOriginalPrompt: true }
-      }
+      return { ...answered, block, suppressOriginalPrompt: true }
     }
     if (CAPTURE_COMMANDS.includes(e.command_name) && answered.block !== undefined) {
       const known = parseCapture(answered.block)
@@ -909,6 +515,9 @@ export const register: Register = on => {
 
   on('classic.SessionStart', async ($, e, next) => {
     const answered = await next(e)
+    if (e.source === 'clear') {
+      await forgetConversation($)
+    }
     await readBriefing($, answered.additionalContext)
 
     return answered

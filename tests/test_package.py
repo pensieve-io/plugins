@@ -49,7 +49,7 @@ def test_manifests_resolve_the_installed_components():
     shared = {path.parent for path in (PLUGIN / "skills").glob("*/SKILL.md")}
     setup = PLUGIN / codex["extensions"]["com.openai"]["onboardingSkill"]
     assert setup.is_file()
-    assert included == (shared - {PLUGIN / "skills/review"}) | {setup.parent}
+    assert included == shared | {setup.parent}
     for name in ("pause", "resume", "status", "tree", "get-started"):
         skill = next(path for path in included if path.name == name)
         metadata = yaml.safe_load((skill / "agents/openai.yaml").read_text())
@@ -208,24 +208,6 @@ def frontmatter(path):
     match = re.match(r"\A---\n(.*?)\n---\n", path.read_text(), re.DOTALL)
     assert match, path
     return yaml.safe_load(match.group(1)) or {}
-
-
-def test_the_researcher_agent_holds_exactly_the_read_only_tools():
-    import context_briefing
-
-    [path] = (PLUGIN / "agents").glob("*.md")
-    agent = frontmatter(path)
-    assert agent["name"] == path.stem == "researcher"
-    assert agent["model"] == "haiku"
-    # The tools the hook approves are the tools the agent may call: no write
-    # tool, and a new tool reaches neither until it is listed as read-only.
-    assert set(agent["tools"].split(", ")) == {
-        context_briefing.PLUGIN_TOOL_PREFIX + tool for tool in context_briefing.READ_ONLY_TOOLS
-    }
-    # Claude Code ignores these on a plugin's agent; naming one would mislead.
-    assert not {"hooks", "mcpServers", "permissionMode", "disallowedTools"} & set(agent)
-    # Codex loads only what its manifest names.
-    assert "agents" not in read_json(PLUGIN / ".codex-plugin/plugin.json")
 
 
 def test_the_eval_suite_is_mocked_and_evaluates_a_copy_without_hooks():

@@ -27,15 +27,11 @@ provides the company knowledge it works from.
 | `head-of-growth` | Head of Growth | Judges each channel on what it actually returned, and names the next mechanism worth trying rather than the next idea. |
 
 A fourth skill, `company-context`, is not a role. It carries the plugin's
-standing guidance for any company question: start from the root Page, read down
-the tree before searching, open the cited source, keep citation links intact
-and write back what is new. Where hooks run, the briefing already says this;
-the skill is how a client without hooks, such as Claude chat, gets it.
-
-In Claude Code the plugin also adds a `researcher` subagent (an experiment).
-Claude can hand it a company question; it reads Pensieve on a low-cost model
-with the read-only tools alone and returns a short, cited answer, so the Pages
-and sources it opened stay out of the main conversation.
+standing guidance for any company question: start from the root Page, search
+directly for one fact and read down the tree for a broad one, open the cited
+source, keep citation links intact and write back what is new. Where hooks run,
+the briefing already says this; the skill is how a client without hooks, such
+as Claude chat, gets it.
 
 ## In Claude Code
 
@@ -46,21 +42,18 @@ aside when it cannot draw, and Claude Code's own display takes its place.
   conversation works in and a dot for whether it is being saved, once
   something of Pensieve is known to the session.
 - **Tree pane:** `/pensieve:tree` opens the company's Page tree beside the
-  conversation. Open a branch, add a Page to your prompt or open it in the
-  reader. Restricted Pages are marked. With several contexts and none yet
+  conversation. Open a branch, add a Page to your prompt or open it in
+  Pensieve. Restricted Pages are marked. With several contexts and none yet
   chosen for the conversation, the pane asks which one to show.
-- **Reader:** opens a Page beside the conversation, from the tree or the
-  sources line, with its child Pages, its citations and a link to the same
-  item in Pensieve. A source or Decision linked in it opens in the same pane,
-  with a way back. The terminal has one reader pane; every other surface
-  gives each Page opened from the tree or the sources line a tab of its own.
 - **Sources line:** after a turn reads an identifiable Page or source, one
-  expandable line links to what Claude read.
+  expandable line links to each item in Pensieve.
 - **Status card:** `/pensieve:status`, `/pensieve:pause` and
   `/pensieve:resume` answer in a card that shows whether this conversation is
   being saved and to which context, with a button to pause or resume.
-- **Page review:** `/pensieve:review on` shows you each change to a Page
-  before it happens; see [Review Page changes](#review-page-changes).
+
+These need a Claude Code build that loads a plugin's hooks module. On an older
+build the rest of the plugin works as before and none of this is drawn;
+`/pensieve:tree` then shows the tree in the conversation.
 
 ## In Codex
 
@@ -69,10 +62,8 @@ After installation, choose **Set up** in hosts that offer it, or invoke
 with the original citation. In an existing conversation, setup uses the company
 already selected.
 
-`$pensieve:tree` opens the selected company's top-level Page tree through MCP.
-A text client shows the outline in the conversation. Hosts that render the
-Pensieve tree view can display it inline. Page-change review is a Claude Code
-command.
+`$pensieve:tree` reads the selected company's top-level Page tree through MCP
+and shows the outline in the conversation.
 
 ## Install
 
@@ -264,10 +255,11 @@ permissions (`save_data`, `create_page`, `edit_page`, `delete_page`,
 `merge_pages`, `move_page`, `set_lock`, `change_*`, `dismiss_*`) keeps Claude
 Code's normal prompt, and so does any tool added later until a plugin release
 lists it as read-only. A call is approved only once the hook has tied it to its
-conversation, and your own deny and ask rules still apply. The same holds for
-the claude.ai Pensieve connector's tools (`mcp__claude_ai_Pensieve__*`). A
-server you added by hand keeps its prompts, since any server can be given the
-name `pensieve`. Codex is unchanged.
+conversation and Claude Code itself reports that it belongs to this plugin's
+own Pensieve connection; your own deny and ask rules still apply. The
+claude.ai Pensieve connector and a server you added by hand keep their
+prompts, since a connector or server can be given any name. Codex is
+unchanged.
 
 To switch this off, create `~/.config/pensieve/settings.json`:
 
@@ -276,14 +268,7 @@ To switch this off, create `~/.config/pensieve/settings.json`:
 ```
 
 `auto_approve_reads` restores the prompt for the read-only tools. If the file
-exists and cannot be read as JSON, approval is treated as off.
-
-### Review Page changes
-
-Off by default. Run `/pensieve:review on` (or set `"review_page_changes": true`
-in `~/.config/pensieve/settings.json`) to have Claude show you each edit,
-merge, move or deletion of a Page, with Save and Skip, before it happens.
-Saved sources and proposed Pages are never held: curation reviews those.
+exists and cannot be read as a small JSON object, approval is treated as off.
 
 ## What the plugin sends, and where
 

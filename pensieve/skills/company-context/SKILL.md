@@ -1,6 +1,6 @@
 ---
 name: company-context
-description: Grounds any question or task about the user's own company in Pensieve, the company's shared, cited context layer. Use whenever the answer depends on what this company knows or decided — its product, customers, deals, decisions, pricing, strategy, team or codebase — before answering from memory or searching other connected sources, and when asked what the company knows, what changed, or where something is written down.
+description: Grounds a question or task about the user's own company in Pensieve, the company's shared, cited context layer. Use when the answer depends on what this company knows or has decided (its product, customers, deals, decisions, pricing, strategy or team, or why its codebase is built the way it is), before answering from memory or searching other connected sources, and when asked what the company knows, what changed, or where something is written down. Not for ordinary coding, debugging or general questions that need no company knowledge.
 license: Proprietary
 metadata:
   summary: Answers company questions from Pensieve's map and its sources, with the citations kept.

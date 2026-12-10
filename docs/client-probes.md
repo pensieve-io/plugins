@@ -7,7 +7,7 @@ homes using the standalone CLI (0.175.0) and the Codex runtime bundled with
 ChatGPT desktop 26.1201.41126 (0.174.0-alpha.17). After install, `plugin/read`
 returned `pensieve:get-started` as the enabled onboarding skill on both. Each
 listed nine skills including tree and the capture controls, the Pensieve MCP
-server and the subagent hook. Review appeared only in the Claude catalogue.
+server and the subagent hook.
 An uninstalled marketplace preview returned a null onboarding skill.
 
 The compatibility manifest uses `extensions.com.openai.onboardingSkill` and
@@ -32,8 +32,8 @@ of `probe_codex_hooks.py`, whose synthetic model has no subagent case.
 | Does `SubagentStart` `additionalContext` reach the subagent? | Yes. With `context_briefing.py --client codex` answering the hook from stand-in local state, the subagent named the bound context and its `context_id`. The hook's `session_id` is the parent's. |
 | Can `PreToolUse` refuse an MCP tool? | Yes. `permissionDecision: "deny"` blocked the call, the model was given the reason, and the server received nothing. The binary rejects `allow` without `updatedInput` and `ask` as unsupported. |
 
-So `hooks/codex.json` now registers `SubagentStart`, and the `researcher`
-subagent stays Claude Code only. Not probed: the Codex desktop app, and
+So `hooks/codex.json` now registers `SubagentStart`, and the plugin ships no
+subagent role. Not probed: the Codex desktop app, and
 `PermissionRequest`.
 
 ## Subagent briefing and read-only approval — 9 December 2026
@@ -58,8 +58,7 @@ Not probed here: Codex, whose fixture has no subagent case (see the section
 above for its probe by hand). Desktop, Cowork and cloud sessions were not
 exercised.
 
-`claude plugin validate pensieve` passed with the new `agents/` and `evals/`
-directories, and `probe_codex_hooks_manifest.py` still found the plugin's
+`claude plugin validate pensieve` passed with the new `evals/` directory, and `probe_codex_hooks_manifest.py` still found the plugin's
 hooks, MCP server and skills. One eval case was run once
 (`company-question-reads-pensieve`, `--ablation none --runs 1`). Run against
 the plugin directly it scored 0: the binding hook denied the mocked tools,

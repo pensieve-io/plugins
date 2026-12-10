@@ -16,6 +16,5 @@ the selected company's tree. Pass its `context_id` and start with depth 1.
 If no context is chosen, call `list_contexts`. Use the sole context or ask
 which one to open when there are several.
 
-If the host renders the tree, let the member browse it there. In a text
-conversation, show the top-level subjects from the result. Use a deeper
+Show the top-level subjects from the result in the conversation. Use a deeper
 branch when the member asks for it. Preserve any links exactly as returned.
