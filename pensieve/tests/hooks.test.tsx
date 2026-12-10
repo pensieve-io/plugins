@@ -303,11 +303,11 @@ async function indicator($: { ui: { mount: unknown } }, floatColumns = 160) {
   return said.startsWith('֎ ') ? said.replace(/engine$/, '') : null
 }
 
-test('the indicator takes no room beside the prompt, and is absent until Pensieve is known', async ($, on) => {
+test('the indicator takes no room beside the prompt, and is drawn before a context is known', async ($, on) => {
   engine(on, { texts: { [READ]: PAGE }, block: () => STATUS })
-  expect(await indicator($)).toBeNull()
+  expect(await indicator($)).toBe('֎ no context yet ●')
   await call($, { tool: READ, identifier: 'page:23' })
-  expect(await indicator($)).toBe('֎ Pensieve ●')
+  expect(await indicator($)).toBe('֎ no context yet ●')
   await $.classic.UserPromptExpansion(typed('pensieve:status'))
   expect(await indicator($)).toBe('֎ Harbour Analytics ● saving')
   // Where the footer's row is short it is the two marks, and the words are /pensieve:status's.
@@ -508,5 +508,5 @@ test('a cleared conversation starts with nothing known of the one before', async
   expect(await indicator($)).toBe('֎ Harbour Analytics ● saving')
   await $.classic.SessionStart({ source: 'clear' })
   // The connection is still known; where the old conversation was saved is not.
-  expect(await indicator($)).toBe('֎ Pensieve ●')
+  expect(await indicator($)).toBe('֎ no context yet ●')
 })

@@ -39,8 +39,8 @@ In Claude Code the plugin also draws a few things of its own. Each one stands
 aside when it cannot draw, and Claude Code's own display takes its place.
 
 - **Indicator:** beside the prompt, the Pensieve mark, the context this
-  conversation works in and a dot for whether it is being saved, once
-  something of Pensieve is known to the session.
+  conversation works in and a dot for whether it is being saved. It shows from
+  the session's start, and says "no context yet" until the conversation has one.
 - **Tree pane:** `/pensieve:tree` opens the company's Page tree beside the
   conversation. Open a branch, add a Page to your prompt or open it in
   Pensieve. Restricted Pages are marked. With several contexts and none yet

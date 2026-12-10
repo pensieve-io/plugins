@@ -443,16 +443,15 @@ export const register: Register = on => {
     return done
   })
 
-  // The indicator floats from a cell beside the prompt that takes no room.
-  // Nothing is drawn until something of Pensieve is known to this session.
+  // The indicator floats from a cell beside the prompt that takes no room. It
+  // is drawn from the session's start, so a member sees the plugin is running
+  // before the conversation has a context.
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
-    const known = await read($, capture)
-    const isKnown = known.saving !== 'unknown' || (await read($, server)) !== null
-    if (!isKnown || e.props.floatColumns < 3) {
+    if (e.props.floatColumns < 3) {
       return next(e)
     }
 
-    return drawIndicator($.ui.resolve(e), known, await savedTo($), e.props.floatColumns)
+    return drawIndicator($.ui.resolve(e), await read($, capture), await savedTo($), e.props.floatColumns)
   })
 
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
