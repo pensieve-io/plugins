@@ -9,7 +9,6 @@ import {
   parseRead,
   parseTree,
   pensieveTool,
-  refsOfIdentifier,
   unwrap,
 } from '../hooks/parse'
 import { PNG_HEAD, BRANCH, CONTEXTS, DECISION, DOC_DATA, LONG_PAGE, SLACK_CONTENT, NEXT_WINDOW, PAGE, STATUS, TABLE, TREE, wrapped } from './fixtures'
@@ -60,6 +59,7 @@ test('a read is named by its title and the link its head gives', () => {
     link: 'https://app.pensieve.uk/r/4242/page/23',
     contextId: 4242,
   })
+  expect(parseRead('**Recorded:** 2026-12-09\n\n# Plugin survey\n\n**Ref:** [Transcript 12](https://app.pensieve.uk/r/7/transcript/12)')?.kind).toBe('transcript')
   expect(parseRead(TABLE)?.kind).toBe('data')
 })
 
@@ -90,12 +90,6 @@ test("the plugin's own capture answers are read, and nothing else", () => {
   expect(parseCapture('Pensieve: saving is back on for this conversation, from your next message.')).toEqual({ saving: 'on' })
   expect(parseCapture('Pensieve: saving was not paused for this conversation.')).toBeNull()
   expect(parseCapture('Pensieve transcript status\nSaving: perhaps')).toBeNull()
-})
-
-test('a read is named only by what the call itself spelled', () => {
-  expect(refsOfIdentifier('page:12')).toEqual([{ ref: 'page:12', kind: 'page', title: 'page:12' }])
-  expect(refsOfIdentifier(['data:3', 'Pricing', 7])).toEqual([{ ref: 'data:3', kind: 'data', title: 'data:3' }])
-  expect(refsOfIdentifier('https://app.pensieve.uk/r/4242/page/1')[0]).toMatchObject({ ref: 'page:1', contextId: 4242 })
 })
 
 test('a Page read is split into what a person reads, and its cursor kept', () => {

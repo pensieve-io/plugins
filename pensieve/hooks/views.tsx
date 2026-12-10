@@ -24,7 +24,6 @@ import type {
   PensieveImage,
   PensievePage,
   PensieveRef,
-  PensieveSources,
   PensieveTree,
   PensieveTreeNode,
 } from '../types'
@@ -153,59 +152,19 @@ export function contextName(names: Names, id: unknown): string {
   return names[String(id)] ?? `context ${String(id)}`
 }
 
-/** What a write did, in one line: the toast and the row under the answer both say this. */
-export function writeLine(call: { tool: string; args: Record<string, string | number> }, names: Names): string {
-  const { args } = call
-  const where = args.context_id === undefined ? '' : ` in ${contextName(names, args.context_id)}`
-  if (call.tool === 'save_data') {
-    return `Saved source “${args.title ?? args.source_key ?? 'untitled'}”${where}`
-  }
-  if (call.tool === 'create_page') {
-    return `${args.author === 'user' ? 'Created' : 'Proposed'} Page “${args.title}” under Page ${args.parent_id}${where}`
-  }
-  if (call.tool === 'merge_pages') {
-    return `Merged Page ${args.loser_page_id} into Page ${args.winner_page_id}${where}`
-  }
-  if (call.tool === 'move_page') {
-    return `Moved Page ${args.page_id} under Page ${args.new_parent_id}${where}`
-  }
-  if (call.tool === 'delete_page') {
-    const verb = args.archive_reason ? 'Archived' : 'Deleted'
-
-    return `${verb} Page ${args.page_id}${args.recursive ? ' and the Pages beneath it' : ''}${where}`
-  }
-
-  return `Edited Page ${args.page_id}${where}`
-}
-
 const NAMES_SHOWN = 3
 
-/** What an answer drew on, as one clause: its reads by kind, then its writes. */
-function sourcesLine(sources: PensieveSources): string {
-  const pages = sources.reads.filter(read => read.kind === 'page').length
-  const decisions = sources.reads.filter(read => read.kind === 'decision').length
-  const other = sources.reads.length - pages - decisions
-  const saved = sources.writes.filter(write => write.tool === 'save_data').length
+/** Describe the reads the server returned for this turn. */
+function sourcesLine(sources: PensieveRef[]): string {
+  const pages = sources.filter(read => read.kind === 'page').length
+  const decisions = sources.filter(read => read.kind === 'decision').length
+  const other = sources.length - pages - decisions
   const counts = [
     pages > 0 ? count(pages, 'Page') : undefined,
     other > 0 ? count(other, 'source') : undefined,
     decisions > 0 ? count(decisions, 'Decision') : undefined,
   ].filter(Boolean)
-  const read =
-    counts.length > 0
-      ? `Grounded in ${counts.join(', ')}`
-      : sources.searches > 0
-        ? `Searched Pensieve ${count(sources.searches, 'time')}; opened nothing`
-        : undefined
-  const wrote = [
-    saved > 0 ? `saved ${count(saved, 'source')}` : undefined,
-    ...sources.writes
-      .filter(write => write.tool !== 'save_data')
-      .map(write => (write.line.split(/ “| in /)[0] ?? '').replace(/^./, first => first.toLowerCase())),
-  ].filter(Boolean)
-  const clause = [read, ...wrote].filter(Boolean).join(SEP)
-
-  return clause.replace(/^./, first => first.toUpperCase())
+  return `Read ${counts.join(', ')}`
 }
 
 export type SourcesActions = {
@@ -217,12 +176,12 @@ export type SourcesActions = {
 /**
  * The row under an answer that used Pensieve. Closed it is one line: the
  * mark, the count (a press opens the row), and the first few names as links.
- * Open, it lists every read and write of the turn.
+ * Open, it lists the references returned by reads in this turn.
  */
 export function drawSources(
   ui: Ui,
   id: string,
-  sources: PensieveSources,
+  sources: PensieveRef[],
   isExpanded: boolean,
   actions: SourcesActions,
 ): RenderElement {
@@ -234,16 +193,16 @@ export function drawSources(
         {sourcesLine(sources)} <Text dimColor>{isExpanded ? OPEN : CLOSED}</Text>
       </Button>
       {!isExpanded &&
-        sources.reads.slice(0, NAMES_SHOWN).map(read => (
+        sources.slice(0, NAMES_SHOWN).map(read => (
           <Box>
             <Text dimColor>{SEP}</Text>
             {named(ui, clip(read.title, 40), read.link)}
           </Box>
         ))}
-      {!isExpanded && sources.reads.length > NAMES_SHOWN && (
+      {!isExpanded && sources.length > NAMES_SHOWN && (
         <Text dimColor>
           {SEP}
-          {more(sources.reads.length - NAMES_SHOWN)}
+          {more(sources.length - NAMES_SHOWN)}
         </Text>
       )}
     </Box>
@@ -256,7 +215,7 @@ export function drawSources(
   return (
     <Box flexDirection="column">
       {head}
-      {sources.reads.map(read => (
+      {sources.map(read => (
         <Box key={`read:${id}:${read.ref}`}>
           {label(KIND[read.kind])}
           {named(ui, read.title, read.link)}
@@ -269,18 +228,6 @@ export function drawSources(
               hover={{ scope: `read:${id}:${read.ref}`, color: BRAND, dimColor: false }}
               onPress={() => actions.onOpen(read)}
             />
-          )}
-        </Box>
-      ))}
-      {sources.writes.map(write => (
-        <Box>
-          {label('Write')}
-          <Text>{write.line}</Text>
-          {write.link !== undefined && (
-            <Box>
-              <Text dimColor>{SEP}</Text>
-              {action(ui, OPEN_IN_APP, write.link)}
-            </Box>
           )}
         </Box>
       ))}

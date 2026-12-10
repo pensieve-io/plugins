@@ -17,7 +17,7 @@ This repository owns the installable plugin. Edit the files here directly:
 - `pensieve/hooks/`: host-specific hook adapters.
 - `pensieve/hooks/register.tsx`, `views.tsx` and `parse.ts`: the Claude Code hooks module, named
   under `modules` in `hooks/hooks.json` beside the command hooks. It draws the indicator beside
-  the prompt, the tree pane, the reader, the sources line, the save toast, the status card and
+  the prompt, the tree pane, the reader, the sources line, the status card and
   Page review, and registers no command or tool. `pensieve/types/index.d.ts` declares the state
   it keeps (`"types"` in the Claude manifest) and `pensieve/tests/` holds its tests, whose
   fixtures are about the invented company of `pensieve/evals/mocks`. Codex reads

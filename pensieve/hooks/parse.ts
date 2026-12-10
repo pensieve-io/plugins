@@ -17,8 +17,6 @@ export type PensieveTool = { server: string; name: string }
 // the claude.ai connector (either case) and a user-configured one.
 const TOOL = /^mcp__(plugin_pensieve_pensieve|claude_ai_pensieve|pensieve|mcp_pensieve_uk)__([a-z_]+)$/i
 
-export const WRITE_TOOLS = ['save_data', 'create_page', 'edit_page', 'merge_pages', 'move_page', 'delete_page']
-
 export function pensieveTool(tool: string): PensieveTool | null {
   const found = TOOL.exec(tool)
 
@@ -159,7 +157,7 @@ export function parseTree(text: string): PensieveTreeNode[] | null {
 // The Page, source or Decision a `read` result is of: its title and the link
 // its head gives, exactly as sent. Null where the head names none.
 export function parseRead(text: string): PensieveRef | null {
-  const title = /^# (.+)$/.exec(text.split('\n')[0] ?? '')?.[1]
+  const title = /^(?:\*\*Recorded:\*\* [^\n]+\n\n)?# ([^\n]+)/.exec(text)?.[1]
   if (title === undefined) {
     return null
   }
@@ -409,26 +407,6 @@ export function parsePage(text: string, continued?: ReaderKind): PageWindow {
     body: (tail ? rest.slice(0, tail.index) : rest).trim(),
     children,
   }
-}
-
-// What a read call names, when its result did not say: only references the
-// call itself spelled (`page:12`, a Pensieve link), never one built from an id.
-export function refsOfIdentifier(identifier: unknown): PensieveRef[] {
-  const named = Array.isArray(identifier) ? identifier : [identifier]
-
-  return named.flatMap(one => {
-    if (typeof one !== 'string') {
-      return []
-    }
-    const found = /^(page|data|decision|transcript):(\d+)$/.exec(one)
-    const kind = KINDS.find(known => known === found?.[1])
-    if (found && kind) {
-      return [{ ref: one, kind, title: one }]
-    }
-    const linked = one.startsWith('http') ? refOfLink(one, one) : null
-
-    return linked ? [linked] : []
-  })
 }
 
 /** A line `readable` leaves for an image: its name and the link to its file. */
