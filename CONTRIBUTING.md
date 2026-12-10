@@ -4,9 +4,6 @@ This repository owns the installable plugin. Edit the files here directly:
 
 - `pensieve/skills/`: role instructions in Agent Skills format, and `company-context`, the
   standing guidance for clients that run no hooks.
-- `pensieve/agents/researcher.md`: a Claude Code subagent holding the read-only tools. A package
-  test keeps its `tools` equal to `READ_ONLY_TOOLS` in `context_briefing.py`. Codex's manifest
-  does not name the directory, and Claude chat ignores it.
 - `pensieve/evals/`: a `claude plugin eval` suite with mocked tools, run through `evals/run.py`
   against a copy of the plugin without hooks; see its [README](pensieve/evals/README.md).
   Running it makes paid model calls, so CI does not.
@@ -17,8 +14,8 @@ This repository owns the installable plugin. Edit the files here directly:
 - `pensieve/hooks/`: host-specific hook adapters.
 - `pensieve/hooks/register.tsx`, `views.tsx` and `parse.ts`: the Claude Code hooks module, named
   under `modules` in `hooks/hooks.json` beside the command hooks. It draws the indicator beside
-  the prompt, the tree pane, the reader, the sources line, the status card and
-  Page review, and registers no command or tool. `pensieve/types/index.d.ts` declares the state
+  the prompt, the tree pane, the sources line and the status card, and registers no command
+  or tool. It reads and writes no file. `pensieve/types/index.d.ts` declares the state
   it keeps (`"types"` in the Claude manifest) and `pensieve/tests/` holds its tests, whose
   fixtures are about the invented company of `pensieve/evals/mocks`. Codex reads
   `hooks/codex.json` and none of these; a Claude Code build whose hooks API is older skips the
@@ -35,11 +32,11 @@ This repository owns the installable plugin. Edit the files here directly:
   per-conversation pause and status commands. The skills exist so each host completes the command; the capture hook answers it.
   They carry `metadata.control`, not `metadata.role`, and are not role skills: keep them out of the
   hosted skill catalogue when importing a revision into the application repository.
-- `pensieve/skills/tree` and `review`: the hooks module's own commands, `/pensieve:tree` and
-  `/pensieve:review`. A hooks module cannot register a command with a colon in its name, so each
-  is a skill the module answers on `UserPromptExpansion` before any agent runs; its file is read
-  only where the module is not loaded, and says so. They carry `metadata.view`, not
-  `metadata.role`: keep them out of the hosted skill catalogue too.
+- `pensieve/skills/tree`: the hooks module's own command, `/pensieve:tree`. A hooks module
+  cannot register a command with a colon in its name, so it is a skill the module answers on
+  `UserPromptExpansion` before any agent runs; its file is read only where the module is not
+  loaded, and says so. It carries `metadata.view`, not `metadata.role`: keep it out of the
+  hosted skill catalogue too.
 - `pensieve/scripts/capture_onboarding.py`: asks once, on an Approve/Deny page, whether to share transcripts; preferences are managed in Data → Connectors.
 - `pensieve/scripts/plugin_headers.py`: private proof generation/read, shared by hooks and MCP headers.
 - `pensieve/scripts/plugin_connection.py`: authenticated owner lookup and explicit connection reset.

@@ -26,7 +26,7 @@ agent's branch arrive after a shell command instead, through
 [branch recall](#branch-recall).
 
 Every briefing also sends `hook_revision`, an integer (`HOOK_REVISION` in
-`context_briefing.py`, currently 1). It is bumped whenever hook behaviour the
+`context_briefing.py`, currently 2). It is bumped whenever hook behaviour the
 service relies on changes, such as a new request field or hook; a service whose
 minimum is higher adds one line to the briefing asking the member to update the
 plugin. A service older than `hook_revision` refuses unknown fields with 422, so
@@ -95,23 +95,33 @@ structured decision, covering older hosts that only surface stderr on exit 2.
 
 Once a call is bound (the binding request answered 204), the same hook answers
 `hookSpecificOutput.permissionDecision: "allow"` with a
-`permissionDecisionReason` when the tool belongs to the plugin's own server
-(`mcp__plugin_pensieve_pensieve__*`) or the claude.ai connector
-(`mcp__claude_ai_Pensieve__*`, `mcp__claude_ai_pensieve__*`) and its name is in
+`permissionDecisionReason` when three things hold: the host reports the call's
+server as the plugin's own (`mcp_server` equal to
+`{"name": "plugin:pensieve:pensieve", "source": "plugin"}`), the tool carries
+the plugin's prefix (`mcp__plugin_pensieve_pensieve__*`), and its name is in
 `READ_ONLY_TOOLS`: `search`, `read`, `get_tree`, `list_contexts`, `list_trees`,
 `info`, `search_changes`, `read_change`. The list is explicit, so a tool the
 service adds later is not approved until a release names it. Everything else
 returns `{}` as before, which leaves the host's permission flow untouched; a
 failed binding still denies, and an unpaired installation's claimed call is
-never approved. A server added by hand (`mcp__pensieve__*`, `mcp__Pensieve__*`,
-`mcp__mcp_pensieve_uk__*`) is bound and never approved, because anyone can give
-a server that name; the host alone assigns the plugin and `claude_ai_` names.
-Claude Code still evaluates the member's deny and ask rules after a hook's
-`allow`. `{"auto_approve_reads": false}` in `settings.json` beside the
-credentials (`~/.config/pensieve/settings.json`) switches approval off, and
-nothing else: no setting skips binding. A file that exists and cannot be read
-as a JSON object switches approval off. The helper only reads this
-file and does not require mode `0600`, since the member writes it by hand.
+never approved.
+
+A tool's name is not proof of whose it is. The host assigns the `plugin_` and
+`claude_ai_` prefixes, but a person chooses a connector's display name and a
+hand-added server's name, so the claude.ai connector (`mcp__claude_ai_Pensieve__*`)
+and a server added by hand (`mcp__pensieve__*`, `mcp__Pensieve__*`,
+`mcp__mcp_pensieve_uk__*`) are bound and never approved. A host that reports no
+`mcp_server` gets no approval either: binding fails open on a missing report,
+approval does not. Claude Code still evaluates the member's deny and ask rules
+after a hook's `allow`.
+
+`{"auto_approve_reads": false}` in `settings.json` beside the credentials
+(`~/.config/pensieve/settings.json`) switches approval off, and nothing else:
+no setting skips binding. A file that exists and cannot be read whole as a JSON
+object (unreadable, a link, longer than 4,096 bytes, not an object) switches
+approval off. The helper only reads this file and does not require mode `0600`,
+since the member writes it by hand. Nothing else in the plugin reads or writes
+it.
 
 Codex has no `PreToolUse` adapter. Its documentation gives `allow` only as the
 carrier for `updatedInput`, not as a way past an approval, so it is unchanged.
@@ -121,10 +131,11 @@ carrier for `updatedInput`, not as a way past an approval, so it is unchanged.
 Claude Code runs `SubagentStart` when a subagent is spawned, with the parent's
 `session_id`. A subagent receives none of its parent's `SessionStart` or
 `UserPromptSubmit` context. `context_briefing.py` answers with
-`hookSpecificOutput.additionalContext`: a fixed primer (`SUBAGENT_PRIMER`) and,
-when the conversation's briefing state names one, the context it works in and
-its `context_id`. It makes no request and reads only the installation's local
-profile and that conversation's briefing state, without the lifecycle lock. It
+`hookSpecificOutput.additionalContext`: a fixed primer (`SUBAGENT_PRIMER`),
+which tells a subagent without Pensieve tools or a company question to ignore
+it, and, when the conversation's briefing state names one, the context it works
+in (its name quoted, with only plain characters kept) and its `context_id`. It
+makes no request and reads only the installation's local profile and that conversation's briefing state, without the lifecycle lock. It
 says nothing unless this installation's briefing was delivered to the
 conversation (`briefed_user_id` equals the paired profile's account).
 
@@ -136,6 +147,16 @@ context outside a sidechain. Naming the bound context keeps a subagent's reads
 in it; capture still reads subagent transcripts and stops at a second company.
 Codex documents the same event; no adapter is registered for it, since no probe
 has established delivery there.
+
+## The hooks module's own fetches
+
+The Claude Code hooks module fetches `list_contexts` and `get_tree` itself to
+draw the tree pane. Those two calls are kept from every `PreToolUse` hook
+beneath the module, this plugin's binding hook included, and so from a member's
+own `PreToolUse` hooks too: a bound fetch would count as the conversation using
+that company, and could stop the conversation being saved because a person
+looked at a tree. The module makes no other call, reads and writes no file, and
+a model's own calls pass through every hook as before.
 
 ## Eval runs
 

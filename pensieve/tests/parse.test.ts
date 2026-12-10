@@ -1,17 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import {
-  parseCapture,
-  imagesOf,
-  parseContexts,
-  parsePage,
-  pngSize,
-  parseRead,
-  parseTree,
-  pensieveTool,
-  unwrap,
-} from '../hooks/parse'
-import { PNG_HEAD, BRANCH, CONTEXTS, DECISION, DOC_DATA, LONG_PAGE, SLACK_CONTENT, NEXT_WINDOW, PAGE, STATUS, TABLE, TREE, wrapped } from './fixtures'
+import { pageLink, parseCapture, parseContexts, parseRead, parseTree, pensieveTool, refOfLink, unwrap } from '../hooks/parse'
+import { BRANCH, CONTEXTS, PAGE, SLACK_CONTENT, STATUS, TABLE, TREE, wrapped } from './fixtures'
 
 test('a Pensieve tool is known under every name its server takes', () => {
   for (const server of ['plugin_pensieve_pensieve', 'claude_ai_Pensieve', 'claude_ai_pensieve', 'Pensieve', 'pensieve', 'mcp_pensieve_uk']) {
@@ -92,98 +82,26 @@ test("the plugin's own capture answers are read, and nothing else", () => {
   expect(parseCapture('Pensieve transcript status\nSaving: perhaps')).toBeNull()
 })
 
-test('a Page read is split into what a person reads, and its cursor kept', () => {
-  const page = parsePage(LONG_PAGE)
-  expect(page.title).toBe('Pricing and plans')
-  expect(page.link).toBe('https://app.pensieve.uk/r/4242/page/12')
-  expect(page.contextId).toBe(4242)
-  expect(page.breadcrumb).toEqual([
-    { title: 'Harbour Analytics', link: 'https://app.pensieve.uk/r/4242/page/1' },
-    { title: 'Commercial', link: 'https://app.pensieve.uk/r/4242/page/11' },
-  ])
-  expect(page.purpose).toBe('How Harbour prices its plans.')
-  // The prose keeps its citation links as written and ends before the lists.
-  expect(page.body.startsWith('Pricing covers the Team')).toBe(true)
-  expect(page.body).toContain('(https://app.pensieve.uk/r/4242/data/8841)')
-  expect(page.body).not.toMatch(/Child pages|Linked from|edit_page|Continue with/)
-  // None of the head's fields for an agent is prose.
-  expect(page.body).not.toMatch(/\*\*(Path|Ref|Tree|Revision|Locks|Evidence|Synthesis|Purpose):/)
-  expect(page.kind).toBe('page')
-  expect(page.children.map(child => child.link)).toEqual([
-    'https://app.pensieve.uk/r/4242/page/21',
-    'https://app.pensieve.uk/r/4242/page/23',
-  ])
-  expect(page.cursor).toBe('30000.a1b2c3d4')
-})
-
-test('a later window, and a read in an unknown form, are all body', () => {
-  const next = parsePage(NEXT_WINDOW)
-  expect(next.title).toBeUndefined()
-  expect(next.body).toBe(NEXT_WINDOW)
-  expect(next.cursor).toBeNull()
-  const odd = parsePage('Something the server has not said before.')
-  expect(odd).toEqual({ kind: 'other', breadcrumb: [], facts: [], body: 'Something the server has not said before.', children: [], cursor: null })
-  // A source is no Page: it has no path, and nothing of it is left out.
-  expect(parsePage(TABLE).body).toContain('| Fixture account 2 |')
-})
-
 test("a result beside an image is read past the engine's note, never as raw JSON", () => {
   const text = unwrap(SLACK_CONTENT) ?? ''
   expect(text.startsWith('# Renewal reminder.md')).toBe(true)
   expect(text).not.toMatch(/\[Image: source|"blocks"|\\n/)
-  expect(imagesOf(SLACK_CONTENT)).toEqual(['/tmp/tool-results/mcp-pensieve-blob-1.png'])
   // The note and the envelope in one text are read the same.
   const joined = [{ type: 'text', text: SLACK_CONTENT.map(block => block.text).join('\n') }]
   expect(unwrap(joined)?.trim()).toBe(text.trim())
-  expect(imagesOf(joined)).toHaveLength(1)
 })
 
-test('a source is shown as a person reads it, with nothing written for an agent', () => {
-  const source = parsePage(unwrap(SLACK_CONTENT) ?? '')
-  expect(source).toMatchObject({
-    kind: 'data',
-    title: 'Renewal reminder.md',
-    link: 'https://app.pensieve.uk/r/4242/data/8950',
-    purpose: 'A Slack conversation in the harbour-sales channel where Priya Nair shares a draft reminder.',
-    native: { title: 'open in Slack', link: 'https://harbour-analytics.slack.com/archives/C0EXAMPLE01/p1793700001000100' },
-  })
-  expect(source.facts[0]).toBe('Slack · #harbour-sales')
-  expect(source.facts[1]).toMatch(/^modified 4 Nov 2026$/)
-  expect(source.body).not.toMatch(/Content hash|Replaced an earlier|Source Metadata|Source Provenance|go deeper|Manifest Anchors|changeset:|«image|\[1793|Slack conversation in/)
-  // Each message is its author and a local time over its words; a reply is marked.
-  expect(source.body).toMatch(/^\*\*Priya Nair\*\* · \d{1,2} Nov 2026,? (at )?\d\d:\d\d\n\nRenewal reminder draft\n\n\[▣ image\.png\]\(https:\/\/app\.pensieve\.uk\/r\/4242\/file\/images\/4242\/0a1b2c3d\)/)
-  expect(source.body).toMatch(/↳ \*\*Tom\*\* · \d{1,2} Nov 2026,? (at )?\d\d:\d\d\n\nlooks good, send it on Monday$/)
-  expect(source.body).toContain('[example.com/reminder](https://example.com/reminder)')
-
-  const doc = parsePage(DOC_DATA)
-  expect(doc.facts[0]).toBe('Notion')
-  expect(doc.native?.title).toBe('open in Notion')
-  expect(doc.body).toBe('# Decision\n\nThe Team plan costs £49 per user per month.')
+test("only a link to Pensieve's own app is one of its references", () => {
+  expect(refOfLink('https://app.pensieve.uk/r/4242/data/8841', 'Memo')).toMatchObject({ ref: 'data:8841', contextId: 4242 })
+  expect(refOfLink('https://evil.example/r/4242/page/1', 'Memo')).toBeNull()
+  expect(refOfLink('https://evil.example/?next=https://app.pensieve.uk/r/4242/page/1', 'Memo')).toBeNull()
+  expect(refOfLink('http://app.pensieve.uk/r/4242/page/1', 'Memo')).toBeNull()
+  // A read whose head links elsewhere is no source of the answer.
+  expect(parseRead(PAGE.replaceAll('https://app.pensieve.uk/r/', 'https://app.pensieve.uk.evil.example/r/'))).toBeNull()
 })
 
-test('a Decision is known by its statement, without the fields of its assessment', () => {
-  const decision = parsePage(DECISION)
-  expect(decision.kind).toBe('decision')
-  expect(decision.title).toBe('Harbour Analytics raised the Team plan to £49 per user per month, keeping £39 for existing customers until renewal.')
-  // Its standing and date identify it; its number is said only where they are missing.
-  expect(decision.facts[0]).toBe('active')
-  expect(decision.facts[1]).toMatch(/^decided 3 Nov 2026 by Priya, Tom$/)
-  expect(parsePage(DECISION.replace(/^\*\*(Standing|Decided):\*\*.*\n/gm, '')).facts).toEqual(['Decision 301'])
-  // The statement opens the body as prose, then why.
-  expect(decision.body.startsWith('Harbour Analytics raised the Team plan')).toBe(true)
-  expect(decision.body).toContain('\n\n**Why:** Costs rose, and renewal is the fair moment')
-  expect(decision.body).toContain('> The Team plan costs £49')
-  expect(decision.body).not.toMatch(/Source assessment|Assessed source hash|\*\*(Ref|Revision|Standing|Recorded):/)
-})
-
-test("a PNG's size is read from its head", () => {
-  expect(pngSize(PNG_HEAD)).toEqual({ width: 96, height: 96 })
-  expect(pngSize('bm90IGEgcG5nIGF0IGFsbCwgbm90IGV2ZW4gY2xvc2U=')).toBeNull()
-})
-
-test('a read that says it is restricted names its topics', () => {
-  const note = '**Restricted to:** Company finances, People & hiring — only members holding these sensitive topics can read this Page; it carries the topics of the passages it quotes.'
-  expect(parsePage(LONG_PAGE.replace('**Path:**', `${note}\n**Path:**`)).restricted).toBe('Company finances, People & hiring')
-  expect(parsePage(DOC_DATA.replace('**Type:**', `${note}\n**Type:**`)).restricted).toBe('Company finances, People & hiring')
-  expect(parsePage(LONG_PAGE).restricted).toBeUndefined()
+test("a Page of the tree opens in the app at its context's own address", () => {
+  expect(pageLink(4242, 'page:21')).toBe('https://app.pensieve.uk/r/4242/page/21')
+  expect(pageLink(4242, 'data:21')).toBeUndefined()
+  expect(pageLink(4242, 'page:21/../../x')).toBeUndefined()
 })

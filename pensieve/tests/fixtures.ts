@@ -74,43 +74,6 @@ export function wrapped(text: string): string {
   return JSON.stringify({ blocks: [{ type: 'text', text }] })
 }
 
-// A Page read whole enough to show its parts: path, purpose, prose, children,
-// the lists beneath them, and the call that continues a long Page.
-export const LONG_PAGE = `# Pricing and plans
-
-**Path:** /harbour-analytics/commercial/pricing-and-plans
-  [Harbour Analytics](https://app.pensieve.uk/r/4242/page/1) — Harbour Analytics sells a reporting product...
-  [Commercial](https://app.pensieve.uk/r/4242/page/11) — How Harbour sells and prices its product...
-**Ref:** [Pricing and plans](https://app.pensieve.uk/r/4242/page/12)
-**Tree:** \`main\`
-**Revision:** 403
-**Purpose:** How Harbour prices its plans.
-
----
-
-Pricing covers the Team and Enterprise plans.[\\[1\\]](https://app.pensieve.uk/r/4242/data/8841) See [enterprise plan](https://app.pensieve.uk/r/4242/page/22).
-
----
-
-## Child pages
-
-- [Team plan](https://app.pensieve.uk/r/4242/page/21) — The Team plan costs £49 per user.
-- [Customer feedback](https://app.pensieve.uk/r/4242/page/23) [restricted: Company finances] — Harbour collects feedback every week.
-
-## Linked from
-
-- [Sales playbook](https://app.pensieve.uk/r/4242/page/15)
-
-*Wrong, stale or incomplete? If existing Data supports the fix, offer \`edit_page\` (revision 403).*
-
----
-
-*Continue with \`read(identifier="page:12", context_id=4242, cursor="30000.a1b2c3d4")\`. The cursor is bound to this exact content and will refuse to continue if it changed.*`
-
-export const NEXT_WINDOW = `*Continuing at character 30,000 of 31,200.*
-
-The price rose from £39 on 3 November 2026.`
-
 // A source read in the form the server sends: a Slack thread with one image,
 // in three text blocks around an image block.
 export const SLACK_BLOCKS = [
@@ -132,52 +95,3 @@ export const SLACK_CONTENT = [
   { type: 'text' as const, text: '[Image: source: /tmp/tool-results/mcp-pensieve-blob-1.png]' },
   { type: 'text' as const, text: JSON.stringify({ blocks: SLACK_BLOCKS }) },
 ]
-
-// A plain document source, in the same form.
-export const DOC_DATA = `# Pricing decision memo, November 2026
-
-**ID:** [Pricing decision memo, November 2026](https://app.pensieve.uk/r/4242/data/8842)
-**Content hash:** \`abcdef012345\`
-**Type:** Data (source format: file)
-
-**Source modified:** 2026-09-16
-**Summary:** The agreed Team plan price following the November review.
-
-## Source Provenance
-Read-time source identity from Postgres \`sources\`; use this to route to native tools.
-- Notion — Pricing decision memo, November 2026 (source row \`aa11\`, item type \`page\`) — https://www.notion.so/pricing-memo-1
-
----
-# Decision
-
-The Team plan costs £49 per user per month.
-
----
-
-## Manifest Anchors
-- \`decision\` (section): Decision`
-
-// A Decision read, in the form the server sends.
-export const DECISION = `# Decision 301
-
-**Ref:** [Decision 301](https://app.pensieve.uk/r/4242/decision/301)
-**Standing:** active
-**Revision:** 4
-**Statement:** Harbour Analytics raised the Team plan to £49 per user per month, keeping £39 for existing customers until renewal.
-**Rationale:** Costs rose, and renewal is the fair moment for an existing customer to move.
-**Decided by:** Priya, Tom
-**Decided:** 2026-11-03
-**Recorded:** 2026-11-10
-
-## Evidence
-- [Pricing decision memo, November 2026](https://app.pensieve.uk/r/4242/data/8842)
-  > The Team plan costs £49 per user per month from 3 November 2026.
-  Source assessment: adopted
-  Explanation: The memo records the price as agreed.
-  Assessed source hash: \`abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\`
-
-## Associated Pages
-- [Strategy](https://app.pensieve.uk/r/4242/page/16)`
-
-// The head of a 96 by 96 PNG, in base64: enough to read its size from.
-export const PNG_HEAD = 'iVBORw0KGgoAAAANSUhEUgAAAGAAAABg'

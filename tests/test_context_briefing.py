@@ -206,9 +206,8 @@ def test_claude_binding_covers_other_pensieve_connections(setup, tool_name, prov
     event = dict(payload("PreToolUse"), tool_name=tool_name, tool_use_id="toolu_456")
     if provenance is not None:
         event["mcp_server"] = provenance
-    # A bound search is approved only on a connection whose name the host assigns.
-    approved = tool_name.startswith(briefing.APPROVED_TOOL_PREFIXES)
-    assert briefing.run_hook(event, "claude", path) == (APPROVED if approved else {})
+    # Bound, and never approved: none of these is reported as the plugin's own server.
+    assert briefing.run_hook(event, "claude", path) == {}
     bindings = [c[3] for c in calls if c[3] and c[3].get("tool_use_id") == "toolu_456"]
     assert bool(bindings) is bound
 
@@ -378,6 +377,7 @@ def test_parallel_claude_calls_bind_independently_of_lifecycle_lock(setup, monke
             payload("PreToolUse"),
             tool_name="mcp__plugin_pensieve_pensieve__read",
             tool_use_id=tool_id,
+            mcp_server=briefing.PLUGIN_SERVER,
         )
         return briefing.run_hook(event, "claude", path)
 
@@ -530,7 +530,10 @@ def claude_call(path, tool_name, **extra):
     key = profile()
     key["client"] = "claude"
     config.install_profile(path, key)
-    event = dict(payload("PreToolUse"), tool_name=tool_name, tool_use_id="toolu_perm", **extra)
+    # The host's own report of the plugin's server, unless the test says otherwise.
+    extra.setdefault("mcp_server", briefing.PLUGIN_SERVER)
+    event = dict(payload("PreToolUse"), tool_name=tool_name, tool_use_id="toolu_perm")
+    event.update({name: value for name, value in extra.items() if value is not None})
     return briefing.run_hook(event, "claude", path)
 
 
@@ -544,13 +547,10 @@ def test_the_read_only_list_is_exactly_the_tools_that_only_read():
     assert briefing.READ_ONLY_TOOLS == frozenset(READ_ONLY)
 
 
-@pytest.mark.parametrize(
-    "server", [PLUGIN_TOOL, "mcp__claude_ai_Pensieve__", "mcp__claude_ai_pensieve__"]
-)
 @pytest.mark.parametrize("tool", READ_ONLY)
-def test_a_read_only_call_is_bound_then_approved(setup, server, tool):
+def test_a_read_only_call_is_bound_then_approved(setup, tool):
     path, calls = setup
-    assert claude_call(path, server + tool) == APPROVED
+    assert claude_call(path, PLUGIN_TOOL + tool) == APPROVED
     # Approval never replaces the binding: the call still carries its conversation.
     assert calls[-1][1] == briefing.BINDING_ENDPOINT
     assert calls[-1][3]["tool_use_id"] == "toolu_perm"
@@ -579,9 +579,8 @@ def test_a_read_only_call_is_bound_then_approved(setup, server, tool):
 )
 def test_a_write_or_unknown_tool_is_bound_and_left_to_the_permission_prompt(setup, tool):
     path, calls = setup
-    for server in briefing.APPROVED_TOOL_PREFIXES:
-        assert claude_call(path, server + tool) == {}
-        assert calls[-1][1] == briefing.BINDING_ENDPOINT
+    assert claude_call(path, PLUGIN_TOOL + tool) == {}
+    assert calls[-1][1] == briefing.BINDING_ENDPOINT
 
 
 @pytest.mark.parametrize(
@@ -591,11 +590,26 @@ def test_a_write_or_unknown_tool_is_bound_and_left_to_the_permission_prompt(setu
         "mcp__Pensieve__read",
         "mcp__mcp_pensieve_uk__list_contexts",
         "mcp__pensieve__read",
+        # A connector's display name is a person's to choose too.
+        "mcp__claude_ai_Pensieve__read",
+        "mcp__claude_ai_pensieve__read",
     ],
 )
-def test_a_hand_added_server_is_never_approved(setup, tool_name):
+@pytest.mark.parametrize(
+    "provenance",
+    [None, {"name": "claude.ai Pensieve"}, {"name": "pensieve", "source": "user"}],
+)
+def test_a_server_the_host_does_not_report_as_the_plugins_is_never_approved(
+    setup, tool_name, provenance
+):
     path, calls = setup
-    assert claude_call(path, tool_name) == {}
+    assert claude_call(path, tool_name, mcp_server=provenance) == {}
+    assert calls[-1][1] == briefing.BINDING_ENDPOINT
+
+
+def test_a_plugin_named_tool_with_no_provenance_is_bound_and_not_approved(setup):
+    path, calls = setup
+    assert claude_call(path, PLUGIN_TOOL + "read", mcp_server=None) == {}
     assert calls[-1][1] == briefing.BINDING_ENDPOINT
 
 
@@ -643,6 +657,21 @@ def test_a_settings_file_that_cannot_be_read_approves_nothing(setup):
     assert claude_call(path, PLUGIN_TOOL + "search") == {}
 
 
+def test_a_settings_file_reached_through_a_link_approves_nothing(setup):
+    path, _calls = setup
+    real = path.with_name("elsewhere.json")
+    real.write_text('{"auto_approve_reads": true}')
+    path.with_name("settings.json").symlink_to(real)
+    assert claude_call(path, PLUGIN_TOOL + "search") == {}
+
+
+def test_a_settings_file_too_large_to_read_whole_approves_nothing(setup):
+    path, _calls = setup
+    padding = " " * briefing.MAX_SETTINGS_BYTES
+    path.with_name("settings.json").write_text('{"auto_approve_reads": true}' + padding + "junk")
+    assert claude_call(path, PLUGIN_TOOL + "search") == {}
+
+
 def test_codex_calls_are_never_decided(setup):
     path, calls = setup
     event = dict(payload("PreToolUse"), tool_name=PLUGIN_TOOL + "search", tool_use_id="toolu_1")
@@ -677,7 +706,7 @@ def test_a_subagent_is_told_the_briefed_conversations_context_without_a_request(
     assert output["hookEventName"] == "SubagentStart"
     text = output["additionalContext"]
     assert text.startswith(briefing.SUBAGENT_PRIMER)
-    assert "the context Example Ltd (context_id 497)" in text
+    assert 'the context "Example Ltd" (context_id 497)' in text
     # Local state only: no briefing, binding, connection or receipt request.
     assert calls == []
     # Nothing a receipt or capture reader could take for a delivery or a marker.
@@ -766,5 +795,5 @@ def test_the_scripts_read_no_switch_that_could_stand_a_hook_down():
         "CLAUDE_CODE_REMOTE",
     }
     assert "getenv" not in source and "EVAL_" not in source
-    # The member's settings file holds exactly this one, which is not about binding.
-    assert set(re.findall(r"""enabled\(config, "([a-z_]+)"\)""", source)) == {"auto_approve_reads"}
+    # The member's settings file holds exactly one key, which is not about binding.
+    assert set(re.findall(r"""value\.get\("([a-z_]+)", True\)""", source)) == {"auto_approve_reads"}

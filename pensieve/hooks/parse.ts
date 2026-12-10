@@ -6,7 +6,6 @@
 import type {
   PensieveCapture,
   PensieveContext,
-  PensieveLinked,
   PensieveRef,
   PensieveTreeNode,
 } from '../types'
@@ -23,19 +22,9 @@ export function pensieveTool(tool: string): PensieveTool | null {
   return found?.[1] && found[2] ? { server: found[1], name: found[2] } : null
 }
 
-// The note the engine puts in an image block's place: the file it saved the image to.
-const IMAGE_NOTE = /^\[Image: source: ([^\]\n]*)\]$/
-
-// The files the engine saved a result's images to, in the result's order.
-export function imagesOf(content: unknown): string[] {
-  const blocks = Array.isArray(content) ? content : []
-
-  return blocks.flatMap(block =>
-    isRecord(block) && typeof block.text === 'string'
-      ? block.text.split('\n').flatMap(line => IMAGE_NOTE.exec(line.trim())?.[1] ?? [])
-      : [],
-  )
-}
+// The note the engine puts in an image block's place. It is no part of the
+// result, and the file it names is never opened.
+const IMAGE_NOTE = /^\[Image: source: [^\]\n]*\]$/
 
 // The text of content blocks. Each text block is unwrapped on its own: beside
 // an image the engine sends its own note of the image first, and the server's
@@ -107,10 +96,15 @@ function plain(text: string): string {
   return text.replace(/\\(.)/g, '$1').trim()
 }
 
+// Pensieve's own app, the one host whose links are Pensieve's.
+const APP = 'https://app.pensieve.uk'
+const APP_LINK = /^https:\/\/app\.pensieve\.uk\/r\/(\d+)\/([a-z]+)\/([\w-]+)/
+
 // A Pensieve link names its context, kind and id in its path. Reading them is
-// not rebuilding the link: the link itself is always kept as returned.
+// not rebuilding the link: the link itself is always kept as returned. A link
+// to any other host is not Pensieve's, whatever its path says.
 export function refOfLink(link: string, title: string): PensieveRef | null {
-  const found = /\/r\/(\d+)\/([a-z]+)\/([\w-]+)/.exec(link)
+  const found = APP_LINK.exec(link)
   if (!found?.[1] || !found[2] || !found[3]) {
     return null
   }
@@ -123,6 +117,16 @@ export function refOfLink(link: string, title: string): PensieveRef | null {
     link,
     contextId: Number(found[1]),
   }
+}
+
+// Where a person opens a Page of the tree in the app. The outline gives a
+// Page's id and no link, so this one is built, in the form of the server's
+// own links, for the pane's "open in Pensieve" alone: nothing the model reads
+// or cites is ever given a built link.
+export function pageLink(contextId: number, ref: string): string | undefined {
+  const id = /^page:(\d+)$/.exec(ref)?.[1]
+
+  return id === undefined ? undefined : `${APP}/r/${contextId}/page/${id}`
 }
 
 const TREE_LINE = /^((?:[│ ] {3})*)(?:[├└]── )?\S+ "(.*)" \((page:\d+)\)(.*)$/
@@ -219,213 +223,4 @@ export function parseCapture(answer: string): Partial<PensieveCapture> | null {
   }
 
   return null
-}
-
-const CONTINUES = /\n\n---\n\n\*[^\n]*Continue with `read\(([^\n]*)\)`\. [^\n]*\*\s*$/
-
-function linked(line: string): PensieveLinked | null {
-  const found = LINK.exec(line)
-  if (!found?.[1] || !found[2]) {
-    return null
-  }
-
-  return { title: plain(found[1]), link: found[2] }
-}
-
-type ReaderKind = 'page' | 'data' | 'decision' | 'other'
-
-type PageWindow = {
-  kind: ReaderKind
-  title?: string
-  link?: string
-  contextId?: number
-  breadcrumb: PensieveLinked[]
-  /** A Page's purpose, a source's summary, a Decision's rationale. */
-  purpose?: string
-  /** What a person wants to know of a source or a Decision at a glance, in order. */
-  facts: string[]
-  /** The sensitive topics that restrict it, where the read says so. */
-  restricted?: string
-  /** Where a source lives in the tool it came from. */
-  native?: PensieveLinked
-  body: string
-  children: PensieveLinked[]
-  cursor: string | null
-}
-
-const DATE = { day: 'numeric', month: 'short', year: 'numeric' } as const
-
-function day(iso: string): string {
-  const date = new Date(iso)
-
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString('en-GB', DATE)
-}
-
-// A read's head: its `**Name:** value` lines, by name.
-function fieldsOf(head: string): Map<string, string> {
-  return new Map(
-    head.split('\n').flatMap(line => {
-      const field = /^\*\*([^*:]+):\*\* (.+)$/.exec(line)
-
-      return field?.[1] && field[2] ? [[field[1], field[2]] as [string, string]] : []
-    }),
-  )
-}
-
-// Source text as a person reads it. An image the terminal cannot draw becomes
-// a named link to its file, on a line of its own; a Slack message becomes its author and local time
-// over its words, in place of the stored `- [epoch] Name: words`.
-function readable(body: string): string {
-  return body
-    .replace(/ ?«image: [^»]*»/g, '')
-    .replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, (_, name: string, href: string) => `\n\n[▣ ${name || 'image'}](${href})\n\n`)
-    .replace(/<(https?:\/\/[^|>\s]+)\|([^>]+)>/g, '[$2]($1)')
-    .replace(/<(https?:\/\/[^|>\s]+)>/g, '$1')
-    .replace(/^( *)- \[(\d{9,11})\.\d+\] ([^:\n]+): ?(.*)$/gm, (_, indent: string, epoch: string, name: string, words: string) => {
-      const at = new Date(Number(epoch) * 1000).toLocaleString('en-GB', { ...DATE, hour: '2-digit', minute: '2-digit' })
-
-      return `${indent === '' ? '' : '↳ '}**${name}** · ${at}\n\n${words}\n`
-    })
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-}
-
-// The sections of a source read that are for an agent's routing, not a reader.
-const MACHINE = /\n(?:---\n+)?## (?:Manifest Anchors|Source Metadata|Source Provenance|Where to go deeper|Replaced an earlier version)\n[\s\S]*$/
-// The lines of a Decision's evidence that record how it was assessed.
-const ASSESSED = /^ *(?:Source assessment|Assessed source hash): .*\n?/gm
-
-// What the reader pane shows of one `read`: for a Page its title, where it
-// sits, its purpose, prose and children; for a source its name, origin,
-// summary and text; for a Decision its statement, standing and evidence. The
-// fields and sections written for an agent are left out. A window that
-// continues an earlier one opens with the server's note of where and has no
-// heading: it, and a read in a form this does not know, is all body, read as
-// `continued` says.
-export function parsePage(text: string, continued?: ReaderKind): PageWindow {
-  const cursor = /cursor="([^"]+)"/.exec(CONTINUES.exec(text)?.[1] ?? '')?.[1] ?? null
-  const whole = text.replace(CONTINUES, '')
-  const title = /^# (.+)\n/.exec(whole)?.[1]
-  if (title === undefined) {
-    const kind = continued ?? 'other'
-    const body = kind === 'data' ? readable(whole.replace(MACHINE, '')) : whole.trim()
-
-    return { kind, breadcrumb: [], facts: [], body, children: [], cursor }
-  }
-  const split = whole.indexOf('\n---\n')
-  // With no rule beneath it the head is the heading and the fields under it.
-  const headEnd = split === -1 ? (/\n\n(?!\*\*|\n)/.exec(whole)?.index ?? whole.length) : split
-  const head = whole.slice(0, headEnd)
-  let rest = whole.slice(split === -1 ? headEnd : split + 5)
-  const fields = fieldsOf(head)
-  const link = LINK.exec(fields.get('Ref') ?? fields.get('ID') ?? '')?.[2]
-  const found = /\/r\/(\d+)\/(page|data|decision)\//.exec(link ?? '')
-  const kind: ReaderKind = found?.[2] === 'page' || found?.[2] === 'data' || found?.[2] === 'decision' ? found[2] : 'other'
-  const contextId = found?.[1] ? Number(found[1]) : undefined
-  // "**Restricted to:** Topic, Topic — only members holding…"
-  const restricted = fields.get('Restricted to')?.split(' — ')[0]?.trim()
-  const known = {
-    ...(link ? { link } : {}),
-    ...(contextId ? { contextId } : {}),
-    ...(restricted ? { restricted } : {}),
-    cursor,
-  }
-
-  if (kind === 'data') {
-    const origin = /^## Source Provenance\n[^\n]*\n- ([^—\n]+?) — .*? — (https?:\/\/\S+)$/m.exec(head)
-    const channel = /^# Slack conversation in (#\S+)\n+/.exec(rest.trimStart())
-    const modified = fields.get('Source modified')
-    const summary = fields.get('Summary')
-    const body = readable((channel ? rest.trimStart().slice(channel[0].length) : rest).replace(MACHINE, ''))
-
-    return {
-      kind,
-      title: plain(title),
-      ...known,
-      breadcrumb: [],
-      ...(summary ? { purpose: summary } : {}),
-      facts: [
-        [origin?.[1], channel?.[1]].filter(Boolean).join(' · ') || 'Source',
-        ...(modified ? [`modified ${day(modified)}`] : []),
-      ],
-      ...(origin?.[1] && origin[2] ? { native: { title: `open in ${origin[1]}`, link: origin[2] } } : {}),
-      body,
-      children: [],
-    }
-  }
-  if (kind === 'decision' || fields.has('Statement')) {
-    const statement = fields.get('Statement')
-    const decided = fields.get('Decided')
-    const by = fields.get('Decided by')
-    const rationale = fields.get('Rationale')
-    const sections = whole.slice(headEnd).replace(ASSESSED, '').trim()
-    const said = [
-      ...(fields.has('Standing') ? [fields.get('Standing') ?? ''] : []),
-      ...(decided ? [`decided ${day(decided)}${by ? ` by ${by}` : ''}`] : []),
-    ]
-
-    return {
-      kind: 'decision',
-      title: statement ?? plain(title),
-      ...known,
-      breadcrumb: [],
-      // Its standing and date say which it is; its number does only where they are missing.
-      facts: said.length > 0 ? said : [plain(title)],
-      // The statement is prose, read first; the head names only what kind of thing this is.
-      body: [statement ?? '', rationale ? `**Why:** ${rationale}` : '', sections].filter(Boolean).join('\n\n'),
-      children: [],
-    }
-  }
-
-  const breadcrumb = head.split('\n').flatMap(line => {
-    const crumb = line.startsWith('  [') ? linked(line) : null
-
-    return crumb ? [{ title: crumb.title, link: crumb.link }] : []
-  })
-  const purpose = fields.get('Purpose') ?? fields.get('Summary')
-  const children: PensieveLinked[] = []
-  const listed = /(?:^|\n)(?:---\n\n)?## Child pages\n\n((?:- [^\n]*\n?)+)/.exec(rest)
-  if (listed?.[1]) {
-    for (const line of listed[1].split('\n')) {
-      const child = linked(line)
-      if (child) {
-        children.push(child)
-      }
-    }
-    rest = rest.slice(0, listed.index)
-  }
-  // Beneath the prose the server lists inbound links and notes for an agent.
-  const tail = /(?:^|\n)(?:---\n\n)?(?:## Linked from\n|\*Quoted evidence omitted|\*Wrong, stale or incomplete\?)/.exec(rest)
-
-  return {
-    kind,
-    title: plain(title),
-    ...known,
-    breadcrumb,
-    ...(purpose ? { purpose } : {}),
-    facts: [],
-    body: (tail ? rest.slice(0, tail.index) : rest).trim(),
-    children,
-  }
-}
-
-/** A line `readable` leaves for an image: its name and the link to its file. */
-export const IMAGE_LINE = /^\[▣ ([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/
-
-// A PNG's pixel size, from the first 24 bytes of the file, base64.
-export function pngSize(base64: string): { width: number; height: number } | null {
-  let bytes
-  try {
-    bytes = atob(base64)
-  } catch {
-    return null
-  }
-  if (bytes.length < 24 || bytes.slice(1, 4) !== 'PNG') {
-    return null
-  }
-  const word = (at: number) =>
-    ((bytes.charCodeAt(at) << 24) | (bytes.charCodeAt(at + 1) << 16) | (bytes.charCodeAt(at + 2) << 8) | bytes.charCodeAt(at + 3)) >>> 0
-  const size = { width: word(16), height: word(20) }
-
-  return size.width > 0 && size.height > 0 ? size : null
 }

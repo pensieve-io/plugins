@@ -22,8 +22,7 @@ Not probed: Codex. Its documentation lists `SubagentStart`, but the Codex
 fixture has no subagent case, so no Codex adapter was added. Desktop, Cowork and cloud
 sessions were not exercised.
 
-`claude plugin validate pensieve` passed with the new `agents/` and `evals/`
-directories, and `probe_codex_hooks_manifest.py` still found the plugin's
+`claude plugin validate pensieve` passed with the new `evals/` directory, and `probe_codex_hooks_manifest.py` still found the plugin's
 hooks, MCP server and skills. One eval case was run once
 (`company-question-reads-pensieve`, `--ablation none --runs 1`). Run against
 the plugin directly it scored 0: the binding hook denied the mocked tools,
