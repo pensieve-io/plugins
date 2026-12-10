@@ -1,0 +1,74 @@
+// The values the Pensieve hooks module keeps in `$.state` for the session.
+
+export type PensieveRef = {
+  /** As Pensieve spells it: `page:12`, `data:8841`. */
+  ref: string
+  kind: 'page' | 'data' | 'decision' | 'transcript' | 'other'
+  title: string
+  /** The link exactly as a tool returned it; absent when none was returned. */
+  link?: string
+  contextId?: number
+}
+
+export type PensieveContext = {
+  id: number
+  name: string
+}
+
+export type PensieveCapture = {
+  saving: 'unknown' | 'on' | 'paused' | 'off'
+  /** The context this conversation is saved to: its name where the plugin gave one, and its id. */
+  context?: string
+  contextId?: number
+  reason?: string
+  /** Every `Name: value` line of the plugin's own status answer, in its order. */
+  fields: [name: string, value: string][]
+}
+
+export type PensieveTreeNode = {
+  ref: string
+  title: string
+  depth: number
+  /** Children the outline counted and did not list. */
+  below: number
+  /** The sensitive topics that restrict it, as the server names them. */
+  restricted?: string
+}
+
+export type PensieveTree = {
+  /** Counts each opening of the pane and each context picked: a fetch that lands in a later one is dropped. */
+  generation: number
+  /** The context whose tree this is, fixed for the generation; null until one is known or picked. */
+  contextId: number | null
+  nodes: PensieveTreeNode[]
+  /** The branch being fetched, by its ref. */
+  busy: string | null
+  error: string | null
+  /** The contexts the pane offers where none is known; empty where there is nothing to choose. */
+  choices: PensieveContext[]
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'pensieve': {
+      trail: Shaped<PensieveRef[]>
+      /** The context the conversation's newest Pensieve call named. */
+      lastContext: number | null
+      pending: Shaped<PensieveRef[]>
+      bands: Shaped<Record<string, PensieveRef[]>>
+      server: string | null
+      capture: Shaped<PensieveCapture>
+      tree: Shaped<PensieveTree>
+      /** How many of this mod's own Pensieve fetches are in flight. */
+      fetches: number
+      /** The sources rows the person has expanded, by row id. */
+      expanded: string[]
+      /** The plugin command this mod is running for the person, until it answers. */
+      relayed: string | null
+      /** What to call each context the session has met, by id: its name, with the id only where two share one. */
+      names: Record<string, string>
+      /** Whether the member's contexts have been listed for their names. */
+      isListed: boolean
+    }
+  }
+}

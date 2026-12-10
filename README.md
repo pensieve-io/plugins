@@ -26,6 +26,36 @@ provides the company knowledge it works from.
 | `head-of-product` | Head of Product | Turns customer evidence into the few things product should act on, and knows what has already been tried or declined. |
 | `head-of-growth` | Head of Growth | Judges each channel on what it actually returned, and names the next mechanism worth trying rather than the next idea. |
 
+A fourth skill, `company-context`, is not a role. It carries the plugin's
+standing guidance for any company question: start from the root Page, search
+directly for one fact and read down the tree for a broad one, open the cited
+source, keep citation links intact and write back what is new. Where hooks run,
+the briefing already says this; the skill is how a client without hooks, such
+as Claude chat, gets it.
+
+## In Claude Code
+
+In Claude Code the plugin also draws a few things of its own. Each one stands
+aside when it cannot draw, and Claude Code's own display takes its place.
+
+- **Indicator:** beside the prompt, the Pensieve mark, the context this
+  conversation works in and a dot for whether it is being saved, once
+  something of Pensieve is known to the session.
+- **Tree pane:** `/pensieve:tree` opens the company's Page tree beside the
+  conversation. Open a branch, add a Page to your prompt or open it in
+  Pensieve. Restricted Pages are marked. With several contexts and none yet
+  chosen for the conversation, the pane asks which one to show.
+- **Sources line:** after a turn reads an identifiable Page or source, one
+  expandable line links to each item in Pensieve.
+- **Status card:** `/pensieve:status`, `/pensieve:pause` and
+  `/pensieve:resume` answer in a card that shows whether this conversation is
+  being saved and to which context, with a button to pause or resume.
+
+These need a Claude Code build that loads a plugin's hooks module. On an older
+build, and in Codex and the other clients, the rest of the plugin works as
+before and none of this is drawn: `/pensieve:tree` (`$pensieve:tree` in Codex)
+says so there.
+
 ## Install
 
 **Install this plugin and sign in; you do not need to add a standalone Pensieve
@@ -170,6 +200,11 @@ loads it from the start; with several, a new conversation's briefing lists them
 and names the most recently used, until the agent opens one. A saved
 conversation goes to that context and stops saving if the agent uses a second.
 
+In Claude Code, a subagent does not receive its parent's briefing. When one
+starts in a briefed conversation, a hook gives it the standing guidance and the
+context that conversation works in, from local state: no request is made and no
+company content is passed.
+
 A bundled script fetches briefings; agents see only ordinary company tools.
 The context hooks send delivery receipts for the briefing the client received.
 Optional [work conversation capture](docs/conversation-capture.md) requires your
@@ -200,6 +235,31 @@ stay saved; to remove those, delete the conversation in Pensieve. Nothing
 written while paused is saved, even after you resume. If an agent replies to
 the command instead, saving was not paused: the hooks are not running in that
 client.
+
+## Tool permissions
+
+In Claude Code, the plugin approves calls to Pensieve's **read-only** tools without
+a permission prompt: `search`, `read`, `get_tree`, `list_contexts`,
+`list_trees`, `info`, `search_changes` and `read_change`. These only read what
+your Pensieve account can already see. Every tool that writes or changes
+permissions (`save_data`, `create_page`, `edit_page`, `delete_page`,
+`merge_pages`, `move_page`, `set_lock`, `change_*`, `dismiss_*`) keeps Claude
+Code's normal prompt, and so does any tool added later until a plugin release
+lists it as read-only. A call is approved only once the hook has tied it to its
+conversation and Claude Code itself reports that it belongs to this plugin's
+own Pensieve connection; your own deny and ask rules still apply. The
+claude.ai Pensieve connector and a server you added by hand keep their
+prompts, since a connector or server can be given any name. Codex is
+unchanged.
+
+To switch this off, create `~/.config/pensieve/settings.json`:
+
+```json
+{"auto_approve_reads": false}
+```
+
+`auto_approve_reads` restores the prompt for the read-only tools. If the file
+exists and cannot be read as a small JSON object, approval is treated as off.
 
 ## What the plugin sends, and where
 
@@ -233,7 +293,8 @@ client's own transcript file for the current conversation. The only other file
 it opens is an image you attached to a prompt, where the client recorded a path
 to it; every other attachment is noted without being opened.
 
-**Kept on your machine:** the installation proof and connection profile in
+**Kept on your machine:** the installation proof, connection profile, your
+optional `settings.json` and a small per-conversation record (briefing state) in
 `~/.config/pensieve` (directory `0700`, files `0600`), and a bounded queue of
 unsent conversation events with upload status in `~/.local/state/pensieve/capture`.
 The scripts never read the client's OAuth tokens, and company content is not
@@ -307,7 +368,8 @@ Pensieve's hosted MCP server, authentication and company data remain in the
 application repository. Its backend and docs import a pinned copy of the skills
 from this repository; they do not publish or overwrite the plugin.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for checks, client probes and release order.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for checks, client probes, the
+[eval suite](pensieve/evals/README.md) and release order.
 
 ### Connect conversations
 
