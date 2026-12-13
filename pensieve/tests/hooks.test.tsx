@@ -1,24 +1,10 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { CONTEXTS, PAGE, STATUS, TREE, wrapped } from './fixtures'
+import { CONTEXTS, PAGE, STATUS, wrapped } from './fixtures'
 
 const SURFACES = ['terminal', 'desktop', 'vscode'] as const
 const READ = 'mcp__plugin_pensieve_pensieve__read'
-const PANE = {
-  plugin: 'pensieve',
-  component: 'Pane',
-  requestId: 'pensieve-tree',
-  props: {
-    title: 'Pensieve tree',
-    isFocused: true,
-    bodyColumns: 60,
-    placement: 'dock',
-    scroll: { offset: 0, bodyRows: 30 },
-    view: {},
-  },
-} as const
-
 // A tool call as the model makes it. The kit types `$.tool.call` by every
 // connected tool's own arguments, which the compiler cannot finish for an MCP
 // name (TS2589); a call here needs only the name and its arguments.
@@ -33,13 +19,6 @@ function typed(name: string, args = '') {
   return { expansion_type: 'slash_command', command_name: name, command_args: args, prompt: '' } as const
 }
 
-// Runs the mod's own command: the skill named for it, which the mod answers.
-function openTree($: { classic: { UserPromptExpansion: unknown } }) {
-  const raise = $.classic.UserPromptExpansion as (input: ReturnType<typeof typed>) => Promise<{ block?: string; suppressOriginalPrompt?: true }>
-
-  return raise(typed('pensieve:tree'))
-}
-
 function turn(turnId: string) {
   return { turnId, reason: 'answer', answer: 'Done.', durationMs: 1200, isAborted: false } as const
 }
@@ -52,8 +31,6 @@ type Beneath = {
   block?: () => string
   /** Holds each of the mod's own fetches open: `entered` is told one began, and it ends with `released`. */
   hold?: { entered: () => void; released: Promise<void> }
-  /** Holds one fetch open, by the context it names, until its promise ends. */
-  holds?: Record<number, Promise<void>>
   /** Ends when a command the mod runs for the person has run. */
   running?: Promise<void>
   /** Where the surface places no card. */
@@ -61,7 +38,7 @@ type Beneath = {
 }
 
 // What sits beneath the mod in every test: each hook stands for the engine.
-function engine(on: On, { texts = {}, hasFailingTools, block, hold, holds, running, hasNoCards }: Beneath = {}) {
+function engine(on: On, { texts = {}, hasFailingTools, block, hold, running, hasNoCards }: Beneath = {}) {
   const seen = { bound: [] as string[], toasts: [] as string[], placed: [] as string[], filled: [] as string[], asked: [] as Record<string, unknown>[], ran: [] as string[] }
   on('ui.toast', (_, e) => {
     seen.toasts.push(e.text)
@@ -76,8 +53,6 @@ function engine(on: On, { texts = {}, hasFailingTools, block, hold, holds, runni
 
     return { value: { isPlaced: true, requestId: e.id } }
   })
-  on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.close', () => ({ value: undefined }))
   on('command.run', async (_, e) => {
     seen.ran.push(e.command)
     await running
@@ -90,10 +65,8 @@ function engine(on: On, { texts = {}, hasFailingTools, block, hold, holds, runni
     return { isFilled: true, text: e.text, cursor: e.text.length }
   })
   on('turn.complete', () => ({ text: 'done' }))
-  // The plugin's capture hook answers its own commands and any other; the mod's skills it leaves alone.
-  on('classic.UserPromptExpansion', (_, e) =>
-    block === undefined || e.command_name === 'pensieve:tree' ? {} : { block: block(), suppressOriginalPrompt: true },
-  )
+  // The plugin's capture hook answers its own commands and any other.
+  on('classic.UserPromptExpansion', () => (block === undefined ? {} : { block: block(), suppressOriginalPrompt: true }))
   on('tool.call', (_, e) =>
     hasFailingTools
       ? { isError: true, result: 'not found', text: 'not found' }
@@ -116,7 +89,6 @@ function engine(on: On, { texts = {}, hasFailingTools, block, hold, holds, runni
     }
     hold?.entered()
     await hold?.released
-    await holds?.[Number(e.args.context_id)]
 
     return {
       value: {
@@ -134,19 +106,16 @@ function engine(on: On, { texts = {}, hasFailingTools, block, hold, holds, runni
   return seen
 }
 
-test('a row or a pane that is not the mod\'s is left to the engine', async ($, on) => {
+test('a row that is not the mod\'s is left to the engine', async ($, on) => {
   engine(on)
   for (const surface of SURFACES) {
     const placed = await $.ui.mount({ plugin: 'other', component: 'Placed', surface, props: { id: 'sources-t1', plugin: 'other' } })
     expect((await placed.find({ type: 'Text' }))?.text).toBe('engine')
     await placed.unmount()
-    const pane = await $.ui.mount({ ...PANE, requestId: 'someone-elses', surface })
-    expect((await pane.find({ type: 'Text' }))?.text).toBe('engine')
-    await pane.unmount()
   }
 })
 
-test('a failed read leaves no trail', async ($, on) => {
+test('a failed read leaves no sources row', async ($, on) => {
   const seen = engine(on, { hasFailingTools: true })
   await call($, { tool: READ, identifier: 'page:23' })
   await $.turn.complete(turn('t1'))
@@ -199,59 +168,8 @@ test("the indicator follows the plugin's own answers", async ($, on) => {
   expect((await indicator($))?.trimEnd()).toBe('֎ Harbour Analytics ● paused')
 })
 
-test('the tree pane fetches lazily and inserts a Page', async ($, on) => {
-  const seen = engine(on, { texts: { get_tree: TREE, [READ]: PAGE } })
-  await call($, { tool: READ, identifier: 'page:23', context_id: 4242 })
-  for (const surface of SURFACES) {
-    seen.asked.length = 0
-    seen.filled.length = 0
-    const opened = await openTree($)
-    expect(opened).toEqual({ block: 'The Page tree is open.', suppressOriginalPrompt: true })
-
-    const ui = await $.ui.mount({ ...PANE, surface })
-    // One fetch for the pane, two levels, in the context the session used.
-    expect(seen.asked).toEqual([{ tool: 'get_tree', include_summaries: false, context_id: 4242 }])
-    // The terminal's docked pane has a Close of its own; a surface with a working close mark has none.
-    expect(await ui.find({ type: 'Button', key: 'close' }))[surface === 'terminal' ? 'toBeDefined' : 'toBeUndefined']()
-    expect(await ui.find({ type: 'Text', text: '+ add to prompt · ↗ open in Pensieve' })).toBeDefined()
-    // Each row links to its Page in the app, in the context the tree is of.
-    expect((await ui.findAll({ type: 'Link' })).map(link => link.props.href)).toContain('https://app.pensieve.uk/r/4242/page/21')
-    // The connectors are drawn only where every character is one width.
-    const rules = (await ui.findAll({ type: 'Text' })).map(one => one.text)
-    expect(rules.includes('╰ ')).toBe(surface === 'terminal')
-    expect(rules.some(rule => /[│├╰]/.test(rule))).toBe(surface === 'terminal')
-    expect(rules.includes('  ')).toBe(surface !== 'terminal')
-    // One row carries the accent: the Page read this session.
-    expect(await readMarks(ui)).toBe(1)
-
-    // A Page read this session goes in by the link its read returned.
-    await ui.press({ key: 'insert:page:23' })
-    // One not read goes in by the reference the tree itself gave.
-    await ui.press({ key: 'insert:page:21' })
-    expect(seen.filled).toEqual([
-      '[Customer feedback](https://app.pensieve.uk/r/4242/page/23) ',
-      '“Team plan” (page:21, context_id 4242) ',
-    ])
-
-    seen.asked.length = 0
-    await ui.press({ key: 'toggle:page:22' })
-    expect(seen.asked).toEqual([{ tool: 'get_tree', include_summaries: false, context_id: 4242, parent: 'page:22' }])
-    await ui.unmount()
-  }
-})
-
-test('a pane whose fetch fails says so and draws no tree', async ($, on) => {
-  engine(on, { texts: { get_tree: 'Something that is not a tree', list_contexts: ONE } })
-  await openTree($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: 'Could not read the Page tree.' })).toBeDefined()
-  // No row of a tree, and on the desktop no Close of the pane's own.
-  expect(await ui.findAll({ type: 'Button' })).toHaveLength(0)
-  await ui.unmount()
-})
-
 test("the mod's own fetches bind nothing and are not the conversation's", async ($, on) => {
-  const tree = 'mcp__plugin_pensieve_pensieve__get_tree'
+  const listing = 'mcp__plugin_pensieve_pensieve__list_contexts'
   let release = () => {}
   let entered = () => {}
   const fetching = new Promise<void>(resolve => {
@@ -260,29 +178,33 @@ test("the mod's own fetches bind nothing and are not the conversation's", async 
   const released = new Promise<void>(resolve => {
     release = resolve
   })
-  const seen = engine(on, { texts: { get_tree: TREE, [READ]: PAGE, list_contexts: ONE }, hold: { entered, released } })
+  const seen = engine(on, {
+    texts: { [READ]: PAGE, list_contexts: ONE },
+    block: () => STATUS.replace('Harbour Analytics - 4242', '4242'),
+    hold: { entered, released },
+  })
 
-  // While the pane's fetch is in flight, a session raises it as a tool call under a mod's id.
-  const opening = openTree($)
+  // The plugin names the context by id alone, so the mod lists the member's
+  // own for its name. While that fetch is in flight, a session raises it as a
+  // tool call under a mod's id.
+  const asking = $.classic.UserPromptExpansion(typed('pensieve:status'))
   await fetching
-  await call($, { tool: tree, tool_use_id: 'toolu_plugin_fetch', include_summaries: false, context_id: 4243 })
+  await call($, { tool: listing, tool_use_id: 'toolu_plugin_fetch' })
   // The model's own call in the same moment is still heard.
   await call($, { tool: READ, tool_use_id: 'toolu_01model', identifier: 'page:23' })
   release()
-  await opening
+  await asking
   expect(seen.bound).toEqual(['toolu_01model'])
+  expect(seen.asked).toEqual([{ tool: 'list_contexts' }])
 
-  // The fetch named no context for the pane and is no source of the answer.
-  seen.asked.length = 0
-  await openTree($)
-  expect(seen.asked).toEqual([{ tool: 'list_contexts' }, { tool: 'get_tree', include_summaries: false, context_id: 4242 }])
+  // The fetch is no source of the answer.
   await $.turn.complete(turn('t1'))
   const row = await $.ui.mount({ plugin: 'pensieve', component: 'Placed', surface: 'terminal', props: { id: 'sources-t1', plugin: 'pensieve' } })
   expect((await row.find({ type: 'Button', key: 'toggle:sources-t1' }))?.text).toBe('Read 1 Page ▸')
   await row.unmount()
 
   // With no fetch in flight, a call under a mod's id is another mod's: heard as any call.
-  await call($, { tool: tree, tool_use_id: 'toolu_plugin_other', context_id: 4242 })
+  await call($, { tool: listing, tool_use_id: 'toolu_plugin_other' })
   expect(seen.bound).toEqual(['toolu_01model', 'toolu_plugin_other'])
 })
 
@@ -334,14 +256,8 @@ test('the briefing names the context the conversation is saved to', async ($, on
 
 const SAVE = 'mcp__plugin_pensieve_pensieve__save_data'
 
-const BRAND = '#A78BFA'
-// The listing of a member with one context: the tree pane has nothing to ask.
+// The listing of a member with one context.
 const ONE = CONTEXTS.split('\n').filter(line => !line.includes('(id: `4243`')).join('\n').replace('2 context(s)', '1 context(s)')
-
-// How many rows of a tree carry the accent: the Pages read this session.
-async function readMarks(ui: { findAll: (query: { type: 'Text' }) => Promise<{ text: string; props: Record<string, unknown> }[]> }) {
-  return (await ui.findAll({ type: 'Text' })).filter(one => one.props.color === BRAND && /^[•▸▾]$/.test(one.text)).length
-}
 
 function placed(id: string, surface: (typeof SURFACES)[number] = 'terminal') {
   return { plugin: 'pensieve', component: 'Placed', surface, props: { id, plugin: 'pensieve' } } as const
@@ -401,102 +317,12 @@ test('where no card can be drawn the plugin\'s answer is shown as it came', asyn
   expect(heard).toEqual({ block: STATUS, suppressOriginalPrompt: true })
 })
 
-test('the tree is of the context the conversation is saved to, whatever the newest call named', async ($, on) => {
-  const seen = engine(on, { texts: { get_tree: TREE }, block: () => STATUS })
-  await $.classic.UserPromptExpansion(typed('pensieve:status'))
-  await call($, { tool: 'mcp__plugin_pensieve_pensieve__search', query: 'pricing', context_id: 4243 })
-  seen.asked.length = 0
-  await openTree($)
-  expect(seen.asked).toEqual([{ tool: 'get_tree', include_summaries: false, context_id: 4242 }])
-})
-
-test('with no context known the tree pane offers the member\'s own, and remembers none', async ($, on) => {
-  const seen = engine(on, { texts: { get_tree: TREE, list_contexts: CONTEXTS } })
-  for (let round = 0; round < 2; round++) {
-    seen.asked.length = 0
-    await openTree($)
-    // Reopened, still with no context known, the pane asks again.
-    expect(seen.asked).toEqual([{ tool: 'list_contexts' }])
-    const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-    expect((await ui.findAll({ type: 'Button' })).map(one => one.text)).toEqual(['▸ Harbour Sandbox', '▸ Harbour Analytics', 'Close'])
-
-    await ui.press({ key: 'pick:4242' })
-    expect(seen.asked.at(-1)).toEqual({ tool: 'get_tree', include_summaries: false, context_id: 4242 })
-    expect((await ui.find({ type: 'Button', key: 'insert:page:21' }))?.text).toBe('• Team plan')
-    // A restricted Page says so after its row.
-    expect(await ui.find({ type: 'Text', text: ' · restricted' })).toBeDefined()
-    // A branch opens in the context picked.
-    await ui.press({ key: 'toggle:page:22' })
-    expect(seen.asked.at(-1)).toEqual({ tool: 'get_tree', include_summaries: false, context_id: 4242, parent: 'page:22' })
-    // The pane has no way back to the choice: closing it and asking again is the way.
-    expect(await ui.find({ type: 'Button', key: 'pick:4243' })).toBeUndefined()
-    expect((await ui.findAll({ type: 'Button' })).some(one => one.text?.includes('contexts'))).toBe(false)
-    await ui.unmount()
-  }
-})
-
-test('a member with one context gets its tree at once', async ($, on) => {
-  const seen = engine(on, { texts: { get_tree: TREE, list_contexts: ONE } })
-  await openTree($)
-  expect(seen.asked).toEqual([{ tool: 'list_contexts' }, { tool: 'get_tree', include_summaries: false, context_id: 4242 }])
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Button', key: 'insert:page:21' }))?.text).toBe('• Team plan')
-  await ui.unmount()
-})
-
-test('a context the session knows is the tree\'s, with nothing to choose', async ($, on) => {
-  const seen = engine(on, { texts: { get_tree: TREE, list_contexts: CONTEXTS }, block: () => STATUS })
-  await $.classic.UserPromptExpansion(typed('pensieve:status'))
-  seen.asked.length = 0
-  await openTree($)
-  expect(seen.asked).toEqual([{ tool: 'get_tree', include_summaries: false, context_id: 4242 }])
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.unmount()
-})
-
-test('contexts that cannot be listed say so in one line', async ($, on) => {
-  engine(on)
-  await openTree($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: 'Could not list your contexts.' })).toBeDefined()
-  await ui.unmount()
-})
-
-test('a tree fetched for one context never lands in the tree of another', async ($, on) => {
-  let release = () => {}
-  const slow = new Promise<void>(resolve => {
-    release = resolve
-  })
-  const other = TREE.replace('"Team plan"', '"Sandbox plan"')
-  const texts: Record<string, string> = { get_tree: TREE, list_contexts: CONTEXTS }
-  const seen = engine(on, { texts, holds: { 4242: slow } })
-  await openTree($)
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  // The first pick's fetch is still in flight when the pane is reopened and the other context picked.
-  const first = ui.press({ key: 'pick:4242' })
-  await openTree($)
-  texts.get_tree = other
-  await ui.press({ key: 'pick:4243' })
-  texts.get_tree = TREE
-  release()
-  await first
-  expect(seen.asked.filter(one => one.tool === 'get_tree').map(one => one.context_id)).toEqual([4242, 4243])
-  // The rows on show, and the links they open, are the second context's own.
-  expect((await ui.find({ type: 'Button', key: 'insert:page:21' }))?.text).toBe('• Sandbox plan')
-  const links = (await ui.findAll({ type: 'Link' })).map(link => String(link.props.href))
-  expect(links.length).toBeGreaterThan(0)
-  expect(links.every(link => link.startsWith('https://app.pensieve.uk/r/4243/page/'))).toBe(true)
-  await ui.unmount()
-})
-
 test('a context the plugin names by its id alone is still where the conversation is saved', async ($, on) => {
-  const seen = engine(on, { texts: { get_tree: TREE, list_contexts: CONTEXTS }, block: () => STATUS.replace('Harbour Analytics - 4242', '4242') })
+  const seen = engine(on, { texts: { list_contexts: CONTEXTS }, block: () => STATUS.replace('Harbour Analytics - 4242', '4242') })
   await $.classic.UserPromptExpansion(typed('pensieve:status'))
   // Its name comes from one listing of the mod's own.
   expect(await indicator($)).toBe('֎ Harbour Analytics ● saving')
-  seen.asked.length = 0
-  await openTree($)
-  expect(seen.asked).toEqual([{ tool: 'get_tree', include_summaries: false, context_id: 4242 }])
+  expect(seen.asked).toEqual([{ tool: 'list_contexts' }])
 })
 
 test('a cleared conversation starts with nothing known of the one before', async ($, on) => {

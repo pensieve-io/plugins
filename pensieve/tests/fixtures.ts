@@ -2,24 +2,6 @@
 // company of `evals/mocks`. A tool result reaches a session as the JSON of
 // `{ result }` or `{ blocks }`, which `wrapped` reproduces.
 
-export const TREE = `# Tree: \`main\`
-
-pricing-and-plans "Pricing and plans" (page:12) [restricted: Company finances]
-├── team-plan "Team plan" (page:21)
-├── enterprise-plan "Enterprise plan" (page:22) (+2 below: Discounts, Renewals)
-│   └── renewals "Renewals" (page:32)
-└── customer-feedback "Customer feedback" (page:23) — Harbour collects feedback every week.
-
-Open any listed \`page:ID\` with \`read\`; open a branch marked \`(+N below)\` with \`get_tree(parent=...)\`.`
-
-export const BRANCH = `# Tree: \`main\`
-
-enterprise-plan "Enterprise plan" (page:22)
-├── discounts "Discounts" (page:31)
-└── renewals "Renewals" (page:32)
-
-Open any listed \`page:ID\` with \`read\`.`
-
 export const PAGE = `# Customer feedback
 
 **Path:** /harbour-analytics/commercial/pricing-and-plans/customer-feedback

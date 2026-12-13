@@ -16,7 +16,6 @@
     "./skills/pause",
     "./skills/resume",
     "./skills/status",
-    "./skills/tree",
     "./openai-skills/get-started"
   ],
   "extensions": {

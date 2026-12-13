@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { pageLink, parseCapture, parseContexts, parseRead, parseTree, pensieveTool, refOfLink, unwrap } from '../hooks/parse'
-import { BRANCH, CONTEXTS, PAGE, SLACK_CONTENT, STATUS, TABLE, TREE, wrapped } from './fixtures'
+import { parseCapture, parseContexts, parseRead, pensieveTool, refOfLink, unwrap } from '../hooks/parse'
+import { CONTEXTS, PAGE, SLACK_CONTENT, STATUS, TABLE, wrapped } from './fixtures'
 
 test('a Pensieve tool is known under every name its server takes', () => {
   for (const server of ['plugin_pensieve_pensieve', 'claude_ai_Pensieve', 'claude_ai_pensieve', 'Pensieve', 'pensieve', 'mcp_pensieve_uk']) {
@@ -12,33 +12,13 @@ test('a Pensieve tool is known under every name its server takes', () => {
 })
 
 test('a result is unwrapped from each form it arrives in', () => {
-  expect(unwrap(wrapped(TREE))).toBe(TREE)
-  expect(unwrap(JSON.stringify({ result: TREE }))).toBe(TREE)
-  expect(unwrap([{ type: 'text', text: JSON.stringify({ result: TREE }) }])).toBe(TREE)
-  expect(unwrap({ content: [{ type: 'text', text: TREE }] })).toBe(TREE)
-  expect(unwrap(TREE)).toBe(TREE)
+  expect(unwrap(wrapped(PAGE))).toBe(PAGE)
+  expect(unwrap(JSON.stringify({ result: PAGE }))).toBe(PAGE)
+  expect(unwrap([{ type: 'text', text: JSON.stringify({ result: PAGE }) }])).toBe(PAGE)
+  expect(unwrap({ content: [{ type: 'text', text: PAGE }] })).toBe(PAGE)
+  expect(unwrap(PAGE)).toBe(PAGE)
   expect(unwrap({ rows: 3 })).toBeNull()
   expect(unwrap(undefined)).toBeNull()
-})
-
-test('a tree outline is read with depth, counts and restriction', () => {
-  const outline = parseTree(TREE)
-  expect(outline?.map(node => [node.ref, node.depth, node.below])).toEqual([
-    ['page:12', 0, 0],
-    ['page:21', 1, 0],
-    ['page:22', 1, 2],
-    ['page:32', 2, 0],
-    ['page:23', 1, 0],
-  ])
-  expect(outline?.[0]?.restricted).toBe('Company finances')
-  expect(outline?.[1]?.restricted).toBeUndefined()
-  expect(parseTree(BRANCH)).toHaveLength(3)
-})
-
-test('a tree that is not the known shape is not read', () => {
-  expect(parseTree(TREE.replace('├── team-plan "Team plan" (page:21)', '* Team plan'))).toBeNull()
-  expect(parseTree(TREE.replace('# Tree: `main`', 'Tree'))).toBeNull()
-  expect(parseTree('')).toBeNull()
 })
 
 test('a read is named by its title and the link its head gives', () => {
@@ -98,10 +78,4 @@ test("only a link to Pensieve's own app is one of its references", () => {
   expect(refOfLink('http://app.pensieve.uk/r/4242/page/1', 'Memo')).toBeNull()
   // A read whose head links elsewhere is no source of the answer.
   expect(parseRead(PAGE.replaceAll('https://app.pensieve.uk/r/', 'https://app.pensieve.uk.evil.example/r/'))).toBeNull()
-})
-
-test("a Page of the tree opens in the app at its context's own address", () => {
-  expect(pageLink(4242, 'page:21')).toBe('https://app.pensieve.uk/r/4242/page/21')
-  expect(pageLink(4242, 'data:21')).toBeUndefined()
-  expect(pageLink(4242, 'page:21/../../x')).toBeUndefined()
 })

@@ -41,10 +41,6 @@ aside when it cannot draw, and Claude Code's own display takes its place.
 - **Indicator:** beside the prompt, the Pensieve mark, the context this
   conversation works in and a dot for whether it is being saved. It shows from
   the session's start, and says "no context yet" until the conversation has one.
-- **Tree pane:** `/pensieve:tree` opens the company's Page tree beside the
-  conversation. Open a branch, add a Page to your prompt or open it in
-  Pensieve. Restricted Pages are marked. With several contexts and none yet
-  chosen for the conversation, the pane asks which one to show.
 - **Sources line:** after a turn reads an identifiable Page or source, one
   expandable line links to each item in Pensieve.
 - **Status card:** `/pensieve:status`, `/pensieve:pause` and
@@ -52,8 +48,10 @@ aside when it cannot draw, and Claude Code's own display takes its place.
   being saved and to which context, with a button to pause or resume.
 
 These need a Claude Code build that loads a plugin's hooks module. On an older
-build the rest of the plugin works as before and none of this is drawn;
-`/pensieve:tree` then shows the tree in the conversation.
+build the rest of the plugin works as before and none of this is drawn.
+
+Pages and the Page tree are read in the Pensieve app: every Page, source and
+Decision an answer names links there.
 
 ## In Codex
 
@@ -61,9 +59,6 @@ After installation, choose **Set up** in hosts that offer it, or invoke
 `$pensieve:get-started`. Pick your company and see a fact from its overview
 with the original citation. In an existing conversation, setup uses the company
 already selected.
-
-`$pensieve:tree` reads the selected company's top-level Page tree through MCP
-and shows the outline in the conversation.
 
 ## Install
 

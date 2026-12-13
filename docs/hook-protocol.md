@@ -153,12 +153,11 @@ not briefed in the other.
 
 ## The hooks module's own fetches
 
-The Claude Code hooks module fetches `list_contexts` and `get_tree` itself to
-draw the tree pane. Those two calls are kept from every `PreToolUse` hook
-beneath the module, this plugin's binding hook included, and so from a member's
-own `PreToolUse` hooks too: a bound fetch would count as the conversation using
-that company, and could stop the conversation being saved because a person
-looked at a tree. The module makes no other call, reads and writes no file, and
+The Claude Code hooks module fetches `list_contexts` itself, once a session,
+to name a context it knows only by id. That call is kept from every
+`PreToolUse` hook beneath the module, this plugin's binding hook included, and
+so from a member's own `PreToolUse` hooks too: a fetch the conversation did not
+make is not the conversation's use of a company. The module makes no other call, reads and writes no file, and
 a model's own calls pass through every hook as before.
 
 ## Eval runs
