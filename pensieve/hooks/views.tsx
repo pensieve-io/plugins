@@ -5,7 +5,7 @@
 // - Ink. Default ink for the thing itself (a title, content, a value); dim for
 //   what is about it (a kind, a count, a date, a label). Regular weight.
 // - Colour. One accent, the brand purple: the mark, a link to something of
-//   Pensieve's, a read state, the hover of a control. Beyond it only
+//   Pensieve's, the hover of a control. Beyond it only
 //   the state dot (success, warning, inactive), diff lines and errors.
 // - An action on what is shown ("open in Pensieve") is dim.
 // - Words. Page, source, Decision, context. Sentence case. A cap is "+N more".

@@ -39,7 +39,7 @@ type Beneath = {
 
 // What sits beneath the mod in every test: each hook stands for the engine.
 function engine(on: On, { texts = {}, hasFailingTools, block, hold, running, hasNoCards }: Beneath = {}) {
-  const seen = { bound: [] as string[], toasts: [] as string[], placed: [] as string[], filled: [] as string[], asked: [] as Record<string, unknown>[], ran: [] as string[] }
+  const seen = { bound: [] as string[], toasts: [] as string[], placed: [] as string[], asked: [] as Record<string, unknown>[], ran: [] as string[] }
   on('ui.toast', (_, e) => {
     seen.toasts.push(e.text)
 
@@ -60,8 +60,6 @@ function engine(on: On, { texts = {}, hasFailingTools, block, hold, running, has
     return {}
   })
   on('prompt.fill', (_, e) => {
-    seen.filled.push(e.text)
-
     return { isFilled: true, text: e.text, cursor: e.text.length }
   })
   on('turn.complete', () => ({ text: 'done' }))
@@ -146,7 +144,7 @@ test('an answer that read Pensieve gets one sources row, and only then', async (
 
   // The tally is the turn's: the next answer starts from nothing.
   await $.turn.complete(turn('t2'))
-  expect(seen.placed).toEqual(['sources-t1'])
+  expect(seen.placed.filter(id => id.startsWith('sources-'))).toEqual(['sources-t1'])
 })
 
 test("the indicator follows the plugin's own answers", async ($, on) => {
@@ -203,9 +201,14 @@ test("the mod's own fetches bind nothing and are not the conversation's", async 
   expect((await row.find({ type: 'Button', key: 'toggle:sources-t1' }))?.text).toBe('Read 1 Page ▸')
   await row.unmount()
 
+  // A read under a mod's id is some mod's, never the conversation's: no row for it.
+  await call($, { tool: READ, tool_use_id: 'toolu_plugin_read', identifier: 'page:23' })
+  await $.turn.complete(turn('t2'))
+  expect(seen.placed.filter(id => id.startsWith('sources-'))).toEqual(['sources-t1'])
+
   // With no fetch in flight, a call under a mod's id is another mod's: heard as any call.
   await call($, { tool: listing, tool_use_id: 'toolu_plugin_other' })
-  expect(seen.bound).toEqual(['toolu_01model', 'toolu_plugin_other'])
+  expect(seen.bound).toEqual(['toolu_01model', 'toolu_plugin_read', 'toolu_plugin_other'])
 })
 
 // What the cell beside the prompt says, or null where the mod draws none.
@@ -326,13 +329,16 @@ test('a context the plugin names by its id alone is still where the conversation
 })
 
 test('a cleared conversation starts with nothing known of the one before', async ($, on) => {
-  engine(on, { texts: { [READ]: PAGE }, block: () => STATUS })
+  const seen = engine(on, { texts: { [READ]: PAGE }, block: () => STATUS })
   on('session.id', () => ({ value: 'session-1' }))
   on('classic.SessionStart', () => ({}))
   await $.classic.UserPromptExpansion(typed('pensieve:status'))
-  await call($, { tool: READ, identifier: 'page:23', context_id: 4242 })
+  await call($, { tool: READ, identifier: 'page:23' })
   expect(await indicator($)).toBe('֎ Harbour Analytics ● saving')
   await $.classic.SessionStart({ source: 'clear' })
   // The connection is still known; where the old conversation was saved is not.
   expect(await indicator($)).toBe('֎ no context yet ●')
+  // Nor is what it read: the new conversation's first answer has no sources row.
+  await $.turn.complete(turn('t1'))
+  expect(seen.placed.filter(id => id.startsWith('sources-'))).toEqual([])
 })

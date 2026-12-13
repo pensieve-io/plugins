@@ -92,7 +92,6 @@ function plain(text: string): string {
 }
 
 // Pensieve's own app, the one host whose links are Pensieve's.
-const APP = 'https://app.pensieve.uk'
 const APP_LINK = /^https:\/\/app\.pensieve\.uk\/r\/(\d+)\/([a-z]+)\/([\w-]+)/
 
 // A Pensieve link names its context, kind and id in its path. Reading them is

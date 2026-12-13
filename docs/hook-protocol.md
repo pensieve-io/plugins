@@ -153,8 +153,8 @@ not briefed in the other.
 
 ## The hooks module's own fetches
 
-The Claude Code hooks module fetches `list_contexts` itself, once a session,
-to name a context it knows only by id. That call is kept from every
+The Claude Code hooks module fetches `list_contexts` itself, until one
+listing succeeds, to name a context it knows only by id. That call is kept from every
 `PreToolUse` hook beneath the module, this plugin's binding hook included, and
 so from a member's own `PreToolUse` hooks too: a fetch the conversation did not
 make is not the conversation's use of a company. The module makes no other call, reads and writes no file, and
