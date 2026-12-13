@@ -25,40 +25,13 @@ export type PensieveCapture = {
   fields: [name: string, value: string][]
 }
 
-export type PensieveTreeNode = {
-  ref: string
-  title: string
-  depth: number
-  /** Children the outline counted and did not list. */
-  below: number
-  /** The sensitive topics that restrict it, as the server names them. */
-  restricted?: string
-}
-
-export type PensieveTree = {
-  /** Counts each opening of the pane and each context picked: a fetch that lands in a later one is dropped. */
-  generation: number
-  /** The context whose tree this is, fixed for the generation; null until one is known or picked. */
-  contextId: number | null
-  nodes: PensieveTreeNode[]
-  /** The branch being fetched, by its ref. */
-  busy: string | null
-  error: string | null
-  /** The contexts the pane offers where none is known; empty where there is nothing to choose. */
-  choices: PensieveContext[]
-}
-
 declare module 'claude-code' {
   interface PluginState {
     'pensieve': {
-      trail: Shaped<PensieveRef[]>
-      /** The context the conversation's newest Pensieve call named. */
-      lastContext: number | null
       pending: Shaped<PensieveRef[]>
       bands: Shaped<Record<string, PensieveRef[]>>
       server: string | null
       capture: Shaped<PensieveCapture>
-      tree: Shaped<PensieveTree>
       /** How many of this mod's own Pensieve fetches are in flight. */
       fetches: number
       /** The sources rows the person has expanded, by row id. */

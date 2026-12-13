@@ -3,12 +3,7 @@
 // when the text is not the shape it knows, and the caller then shows nothing
 // of its own for it.
 
-import type {
-  PensieveCapture,
-  PensieveContext,
-  PensieveRef,
-  PensieveTreeNode,
-} from '../types'
+import type { PensieveCapture, PensieveContext, PensieveRef } from '../types'
 
 export type PensieveTool = { server: string; name: string }
 
@@ -97,7 +92,6 @@ function plain(text: string): string {
 }
 
 // Pensieve's own app, the one host whose links are Pensieve's.
-const APP = 'https://app.pensieve.uk'
 const APP_LINK = /^https:\/\/app\.pensieve\.uk\/r\/(\d+)\/([a-z]+)\/([\w-]+)/
 
 // A Pensieve link names its context, kind and id in its path. Reading them is
@@ -117,45 +111,6 @@ export function refOfLink(link: string, title: string): PensieveRef | null {
     link,
     contextId: Number(found[1]),
   }
-}
-
-// Where a person opens a Page of the tree in the app. The outline gives a
-// Page's id and no link, so this one is built, in the form of the server's
-// own links, for the pane's "open in Pensieve" alone: nothing the model reads
-// or cites is ever given a built link.
-export function pageLink(contextId: number, ref: string): string | undefined {
-  const id = /^page:(\d+)$/.exec(ref)?.[1]
-
-  return id === undefined ? undefined : `${APP}/r/${contextId}/page/${id}`
-}
-
-const TREE_LINE = /^((?:[│ ] {3})*)(?:[├└]── )?\S+ "(.*)" \((page:\d+)\)(.*)$/
-
-export function parseTree(text: string): PensieveTreeNode[] | null {
-  const lines = text.split('\n')
-  if (!/^# Tree: `[^`]+`/.test(lines[0] ?? '')) {
-    return null
-  }
-  const nodes: PensieveTreeNode[] = []
-  let line = 2
-  for (; line < lines.length && lines[line] !== ''; line++) {
-    const found = TREE_LINE.exec(lines[line] ?? '')
-    if (!found?.[2] || !found[3]) {
-      return null
-    }
-    const rest = found[4] ?? ''
-    const isRoot = nodes.length === 0
-    const restricted = /\[restricted: ([^\]]+)\]/.exec(rest)?.[1]
-    nodes.push({
-      ref: found[3],
-      title: found[2],
-      depth: isRoot ? 0 : (found[1] ?? '').length / 4 + 1,
-      below: Number(/\(\+(\d+) below/.exec(rest)?.[1] ?? 0),
-      ...(restricted ? { restricted } : {}),
-    })
-  }
-
-  return lines[1] === '' && nodes.length > 0 ? nodes : null
 }
 
 // The Page, source or Decision a `read` result is of: its title and the link

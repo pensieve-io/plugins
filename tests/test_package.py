@@ -50,7 +50,7 @@ def test_manifests_resolve_the_installed_components():
     setup = PLUGIN / codex["extensions"]["com.openai"]["onboardingSkill"]
     assert setup.is_file()
     assert included == shared | {setup.parent}
-    for name in ("pause", "resume", "status", "tree", "get-started"):
+    for name in ("pause", "resume", "status", "get-started"):
         skill = next(path for path in included if path.name == name)
         metadata = yaml.safe_load((skill / "agents/openai.yaml").read_text())
         assert metadata["policy"]["allow_implicit_invocation"] is False

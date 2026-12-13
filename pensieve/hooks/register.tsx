@@ -4,13 +4,12 @@ import type {
   Register,
 } from 'claude-code'
 
-import type { PensieveCapture, PensieveContext, PensieveRef, PensieveTree, PensieveTreeNode } from '../types'
-import { parseCapture, parseContexts, parseRead, parseTree, pensieveTool, unwrap } from './parse'
+import type { PensieveCapture, PensieveContext, PensieveRef } from '../types'
+import { parseCapture, parseContexts, parseRead, pensieveTool, unwrap } from './parse'
 import type { PensieveTool } from './parse'
-import { drawIndicator, drawPane, drawSources, drawStatus, contextName, fold, foldAt, seatOf } from './views'
+import { drawIndicator, drawSources, drawStatus, contextName } from './views'
 
-const PANE = 'pensieve-tree'
-const TRAIL_KEPT = 500
+const SOURCES_KEPT = 500
 const BANDS_KEPT = 50
 // How `$.mcp.call` may know the server: the plugin's own name, the claude.ai
 // connector's, a user-configured one. The name a tool call showed goes first.
@@ -24,25 +23,14 @@ const SERVERS = [
 ]
 // The id the engine gives a call a mod raised itself, never the model's.
 const MOD_CALL = 'toolu_plugin_'
-// What this mod fetches for itself, for a context's name and the tree pane.
-const FETCHED = ['list_contexts', 'get_tree']
+// What this mod fetches for itself, for a context's name.
+const FETCHED = ['list_contexts']
 // What stands in the engine's own row once the status card shows the plugin's answer.
 const STATUS_SHOWN = 'Shown in the Pensieve status card above.'
-// The pane paints nothing under its body, so the terminal's own
-// background shows through in place of the engine's pane surface.
-const PANE_LOOK = { closeOnEscape: true, backgroundColor: 'transparent' } as const
 const CAPTURE_COMMANDS = ['pensieve:status', 'pensieve:pause', 'pensieve:resume']
-// The plugin's own skill this module answers. A command's name takes no
-// colon (2.1.340), so a skill is what gives it the plugin's prefix; where
-// the module is not loaded the skill's file says so in its place.
-const TREE_COMMAND = 'pensieve:tree'
-const NO_TREE: PensieveTree = { generation: 0, contextId: null, nodes: [], busy: null, error: null, choices: [] }
 // The server's own words for a conversation whose saving it stopped.
 const CAPTURE_STOPPED = 'Transcript saving is off for the rest of this conversation'
 
-const trail = atom({ plugin: 'pensieve', key: 'trail' } as const, [], { shape: 'trail-1' })
-// The context the conversation's newest Pensieve call named, where one did.
-const lastContext = atom({ plugin: 'pensieve', key: 'lastContext' } as const, null)
 const pending = atom(
   { plugin: 'pensieve', key: 'pending' } as const,
   [],
@@ -55,11 +43,6 @@ const capture = atom(
   { plugin: 'pensieve', key: 'capture' } as const,
   NO_CAPTURE,
   { shape: 'capture-2' },
-)
-const tree = atom(
-  { plugin: 'pensieve', key: 'tree' } as const,
-  NO_TREE,
-  { shape: 'tree-4' },
 )
 const fetches = atom({ plugin: 'pensieve', key: 'fetches' } as const, 0)
 const expanded = atom({ plugin: 'pensieve', key: 'expanded' } as const, [])
@@ -110,7 +93,7 @@ async function savedTo($: EngineInterface): Promise<string | undefined> {
 function merge(list: readonly PensieveRef[], refs: readonly PensieveRef[]): PensieveRef[] {
   const isSame = (a: PensieveRef, b: PensieveRef) => a.ref === b.ref && a.contextId === b.contextId
 
-  return [...list.filter(old => !refs.some(ref => isSame(old, ref))), ...refs].slice(-TRAIL_KEPT)
+  return [...list.filter(old => !refs.some(ref => isSame(old, ref))), ...refs].slice(-SOURCES_KEPT)
 }
 
 // Calls a Pensieve tool on the session's own connection for the mod itself,
@@ -194,22 +177,13 @@ async function readBriefing($: EngineInterface, notes: readonly string[] | undef
   }
 }
 
-async function recordCall(
-  $: EngineInterface,
-  tool: PensieveTool,
-  call: { isMain: boolean; input: Record<string, unknown> },
-  text: string,
-): Promise<void> {
+// A read the conversation itself made joins the turn's sources row.
+async function recordCall($: EngineInterface, tool: PensieveTool, isMain: boolean, text: string): Promise<void> {
   await update($, server, () => tool.server)
-  const named = call.input.context_id
-  if (typeof named === 'number') {
-    await update($, lastContext, () => named)
-  }
-  if (tool.name !== 'read') return
+  if (tool.name !== 'read' || !isMain) return
   const ref = parseRead(text)
   if (ref === null) return
-  await update($, trail, list => merge(list, [ref]))
-  if (call.isMain) await update($, pending, list => merge(list, [ref]))
+  await update($, pending, list => merge(list, [ref]))
 }
 
 // Only place a row when the answer has references the member can open.
@@ -229,100 +203,6 @@ async function closeTurn($: EngineInterface, turnId: string, hasAnswered: boolea
   await $.ui.place({ id })
 }
 
-// The context the tree pane shows: the one this conversation is saved to, so
-// the pane's own fetch is never its second company. Where that is not known,
-// the one the session's newest Pensieve call named, else none.
-async function treeContext($: EngineInterface): Promise<number | null> {
-  const saved = (await read($, capture)).contextId
-  if (saved !== undefined) {
-    return saved
-  }
-
-  return read($, lastContext)
-}
-
-// Changes the tree only while it is still the one `generation` names. Each
-// opening of the pane and each context picked starts a new generation, so a
-// fetch that lands late never writes one company's rows into another's tree.
-function changeTree($: EngineInterface, generation: number, change: (old: PensieveTree) => PensieveTree): Promise<unknown> {
-  return update($, tree, old => (old.generation === generation ? change(old) : old))
-}
-
-// Fetches one branch, two levels as the server returns them, and splices it
-// in under its parent. Nothing walks the tree: a branch is fetched when asked.
-async function loadBranch($: EngineInterface, parent: PensieveTreeNode | null): Promise<void> {
-  const { generation, contextId } = await read($, tree)
-  if (contextId === null) {
-    return
-  }
-  await changeTree($, generation, old => ({ ...old, busy: parent?.ref ?? 'root', error: null }))
-  try {
-    const fetched = await callPensieve($, 'get_tree', {
-      include_summaries: false,
-      context_id: contextId,
-      ...(parent === null ? {} : { parent: parent.ref }),
-    })
-    const whole = parseTree(fetched)
-    if (whole === null) {
-      throw new Error('Could not read the Page tree.')
-    }
-    // One level at a time: the levels beneath open when their own branch is opened.
-    const outline = foldAt(whole, 1)
-    await changeTree($, generation, old => {
-      if (parent === null) {
-        return { ...old, nodes: outline, busy: null }
-      }
-      const at = old.nodes.findIndex(node => node.ref === parent.ref)
-      const held = old.nodes[at]
-      // The row went while its branch was fetched: there is nowhere to put it.
-      if (held === undefined) {
-        return { ...old, busy: null }
-      }
-      const after = old.nodes.findIndex((node, index) => index > at && node.depth <= held.depth)
-      const branch = outline.slice(1).map(node => ({ ...node, depth: node.depth + held.depth }))
-
-      return {
-        ...old,
-        busy: null,
-        nodes: [
-          ...old.nodes.slice(0, at),
-          { ...held, below: 0 },
-          ...branch,
-          ...(after === -1 ? [] : old.nodes.slice(after)),
-        ],
-      }
-    })
-  } catch (error) {
-    await changeTree($, generation, old => ({ ...old, busy: null, error: message(error) }))
-  }
-}
-
-async function closeBranch($: EngineInterface, parent: PensieveTreeNode): Promise<void> {
-  await update($, tree, old => ({
-    ...old,
-    nodes: fold(
-      old.nodes,
-      old.nodes.findIndex(node => node.ref === parent.ref),
-    ),
-  }))
-}
-
-// Puts a Page in the prompt by the link a read of it returned, exactly as
-// the server sent it. A Page not read goes in by the reference the tree
-// gave, never a link built here.
-async function insertPage($: EngineInterface, node: PensieveTreeNode): Promise<void> {
-  const { contextId } = await read($, tree)
-  const link = (await read($, trail)).find(
-    one => one.ref === node.ref && one.link !== undefined && (contextId === null || one.contextId === contextId),
-  )?.link
-  const where = contextId === null ? '' : `, context_id ${contextId}`
-  const text = link === undefined ? `“${node.title}” (${node.ref}${where})` : `[${node.title}](${link})`
-  const filled = await $.prompt.fill({ text: `${text} `, mode: 'insert' })
-  if (!filled.isFilled) {
-    $.ui.toast('Could not add to the prompt.')
-  }
-}
-
 // /pensieve:status, :pause and :resume belong to the Pensieve plugin, whose
 // capture hook is the only thing that may read or change its state. The mod's
 // hook on `classic.UserPromptExpansion` hears what the plugin answered and
@@ -340,50 +220,11 @@ async function runPlugin($: EngineInterface, command: string): Promise<void> {
   }
 }
 
-// Opens the tree pane at the whole tree of the conversation's context. Where
-// the session knows no context the pane offers the member's own: the one
-// picked is the pane's alone, held until it is next opened, and told to
-// nothing else. A member with one context has nothing to pick.
-async function openTree($: EngineInterface): Promise<boolean> {
-  const opened = await $.ui.open({ ...PANE_LOOK, id: PANE, title: 'Page tree', focus: true })
-  const known = await treeContext($)
-  const { generation } = await update($, tree, old => ({ ...NO_TREE, generation: old.generation + 1, contextId: known }))
-  if (known === null) {
-    const contexts = await callPensieve($, 'list_contexts', {}).then(parseContexts, () => null)
-    if (contexts === null) {
-      await changeTree($, generation, old => ({ ...old, error: 'Could not list your contexts.' }))
-
-      return opened.isPlaced
-    }
-    await learnNames($, contexts)
-    const only = contexts.length === 1 ? contexts[0] : undefined
-    await changeTree($, generation, old => (only === undefined ? { ...old, choices: contexts } : { ...old, contextId: only.id }))
-  }
-  await loadBranch($, null)
-
-  return opened.isPlaced
-}
-
-// Shows the tree of the context picked in the pane.
-async function pickTree($: EngineInterface, chosen: number): Promise<void> {
-  await update($, tree, old => ({ ...NO_TREE, generation: old.generation + 1, contextId: chosen }))
-  await loadBranch($, null)
-}
-
 // A new conversation in the same session (`/clear`) is saved, and may work,
 // somewhere else: what was known of the old one is not carried into it.
 async function forgetConversation($: EngineInterface): Promise<void> {
   await update($, capture, () => NO_CAPTURE)
-  await update($, lastContext, () => null)
   await update($, pending, () => [])
-  await update($, trail, () => [])
-  await update($, tree, old => ({ ...NO_TREE, generation: old.generation + 1 }))
-}
-
-// The engine's own close mark does nothing on a pane docked in the terminal
-// (2.1.340), so a pane draws a Close of its own there and nowhere else.
-function hasOwnClose(e: { surface: string; props: { placement?: string } }): boolean {
-  return e.surface === 'terminal' && e.props.placement !== 'inline'
 }
 
 export const register: Register = on => {
@@ -396,17 +237,14 @@ export const register: Register = on => {
       return next(e)
     }
     const ran = await next(e)
-    // A call a mod raised is not the conversation's: it joins no trail, no
-    // sources row, and names no context for the tree pane.
+    // A call a mod raised is not the conversation's: it joins no sources row.
     if (e.tool_use_id.startsWith(MOD_CALL) || ran.deny !== undefined || ran.isError === true) {
       return ran
     }
     const text = unwrap(ran.text ?? ran.result)
     if (text !== null) {
       try {
-        const input: Record<string, unknown> = { ...e }
-        const call = { isMain: e.agentId === undefined, input }
-        await recordCall($, tool, call, text)
+        await recordCall($, tool, e.agentId === undefined, text)
       } catch (error) {
         $.ui.log(`pensieve: a ${tool.name} call was not recorded: ${message(error)}`, { to: 'debug' })
       }
@@ -476,23 +314,8 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) =>
-    drawPane($.ui.resolve(e), await read($, tree), await read($, trail), await read($, names), seatOf(e.props, e.surface), {
-      onToggle: (node, isOpen) => (isOpen ? closeBranch($, node) : loadBranch($, node)),
-      onInsert: node => insertPage($, node),
-      onPick: chosen => pickTree($, chosen),
-      ...(hasOwnClose(e) ? { onClose: () => $.ui.close({ id: PANE }) } : {}),
-    }),
-  )
-
   on('classic.UserPromptExpansion', async ($, e, next) => {
     const answered = await next(e)
-    // The module's own command: answered here, so the skill's file is never read.
-    if (answered.block === undefined && e.expansion_type === 'slash_command' && e.command_name === TREE_COMMAND) {
-      const block = (await openTree($)) ? 'The Page tree is open.' : 'No pane can be shown here.'
-
-      return { ...answered, block, suppressOriginalPrompt: true }
-    }
     if (CAPTURE_COMMANDS.includes(e.command_name) && answered.block !== undefined) {
       const known = parseCapture(answered.block)
       if (known !== null) {
