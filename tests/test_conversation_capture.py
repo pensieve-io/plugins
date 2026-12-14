@@ -1851,10 +1851,13 @@ def test_baseline_mid_turn_does_not_queue_orphan_outputs(tmp_path, monkeypatch, 
     assert pending(state) == 0
 
 
-def test_nested_write_keeps_native_identity_once_without_inputs_or_outputs(tmp_path, monkeypatch):
+@pytest.mark.parametrize("tool", ["edit_page", "create_node", "edit_node"])
+def test_nested_write_keeps_native_identity_once_without_inputs_or_outputs(
+    tmp_path, monkeypatch, tool
+):
     path, cfg, state, calls, run = setup(tmp_path, monkeypatch)
     native = native_call(call_id="exec-write")
-    native["payload"]["item"].update(tool="edit_page", arguments={"secret": "PRIVATE"})
+    native["payload"]["item"].update(tool=tool, arguments={"secret": "PRIVATE"})
     append(
         path,
         {"type": "turn_context", "payload": {"turn_id": "turn-one"}},
@@ -1878,7 +1881,7 @@ def test_nested_write_keeps_native_identity_once_without_inputs_or_outputs(tmp_p
         e for e in events(calls) if e.get("capture", {}).get("tool_call_id") == "exec-write"
     ]
     assert len(captured) == 1
-    assert captured[0]["content"] == "mcp__pensieve__edit_page"
+    assert captured[0]["content"] == "mcp__pensieve__" + tool
     assert "PRIVATE" not in json.dumps(events(calls))
     assert "Destination company" not in json.dumps(events(calls))
 

@@ -560,6 +560,8 @@ def test_a_read_only_call_is_bound_then_approved(setup, tool):
     "tool",
     [
         "save_data",
+        "create_node",
+        "edit_node",
         "create_page",
         "edit_page",
         "delete_page",

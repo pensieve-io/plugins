@@ -90,16 +90,16 @@ when the shift turns up something the company should keep and does not have:
 - customer evidence worth keeping that lives only in a tool Pensieve does not
   ingest → `save_data`, so it is cited like any other source.
 - a product or customer Page you have verified is wrong and existing Data
-  supports the fix → offer a cited `edit_page`, and apply it with the member's
+  supports the fix → offer a cited `edit_node` with `node.kind="page"`, and apply it with the member's
   agreement; do not save that evidence again.
 - a subject you had to piece together from several Pages and sources, that no
-  Page holds and others will need → propose it with `create_page`,
+  Page holds and others will need → propose it using `create_node` with `node.kind="page"`,
   `author: "agent"` and the nearest existing Page as its parent. A Page is
   research done once and kept current, so the next person reads it instead of
   repeating yours; curation decides whether it joins the tree and writes it.
 - a product decision a member has taken with you and wants kept as the record →
   `save_data` the decision and its reasoning, so the company keeps it as a
-  source. When they want it kept current as a Page, `create_page` with
+  source. When they want it kept current as a Page, `create_node` with `node.kind="page"`,
   `author: "user"` and a `requested_purpose`; it takes no body, and curation
   writes the Page from the sources. Then offer a structure lock; never apply one
   they did not agree to.

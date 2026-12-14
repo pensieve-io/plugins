@@ -62,6 +62,8 @@ COMPANY_TOOLS = {
     "search_changes",
     "read_change",
     "save_data",
+    "create_node",
+    "edit_node",
     "create_page",
     "edit_page",
     "delete_page",
@@ -472,6 +474,8 @@ def normalise(
                 and item.get("server") == "pensieve"
                 and item.get("tool")
                 in {
+                    "create_node",
+                    "edit_node",
                     "create_page",
                     "edit_page",
                     "move_page",
