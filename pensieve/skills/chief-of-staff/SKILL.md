@@ -86,15 +86,18 @@ when the shift turns up something the company should keep and does not have:
 - a decision, commitment or finding that exists only in a conversation or a
   meeting → `save_data`, so the company keeps it as a source.
 - a Page you have verified is wrong and existing Data supports the fix →
-  offer a cited `edit_page`, and apply it with the member's agreement; do not
+  offer a cited `edit_node` with `node.kind="page"`, and apply it with the member's agreement; do not
   save that evidence again.
 - a subject you had to piece together from several Pages and sources, that no
-  Page holds and others will need → propose it with `create_page`,
-  `author: "agent"` and the nearest existing Page as its parent. A Page is
+  Page holds and others will need → use `suggest` with an item whose `target` is
+  `"page"` and whose `note` names the missing subject and why it matters.
+  Include relevant source references in `evidence`. A Page is
   research done once and kept current, so the next person reads it instead of
   repeating yours; curation decides whether it joins the tree and writes it.
 - a subject the tree genuinely lacks and a member has asked you to build →
-  `create_page` with `author: "user"` and a `requested_purpose` saying what it
+  `create_node` with `node.kind="page"`.
+  In `node`, include the nearest parent’s `parent_id` and current
+  `parent_expected_rev`, a specific `title` and a `requested_purpose` saying what it
   should hold. It takes no body: curation writes and cites the Page, so save any
   text the member wants kept with `save_data` first. Then offer a structure lock;
   never apply one they did not agree to.

@@ -88,17 +88,20 @@ when the shift turns up something the company should keep and does not have:
   outcome that exists only in a tool → `save_data`, so it is cited like any
   other source.
 - a Page you have verified is wrong about a channel, a segment or an experiment,
-  with existing Data supporting the fix → offer a cited `edit_page`, and apply
+  with existing Data supporting the fix → offer a cited `edit_node` with `node.kind="page"`, and apply
   it with the member's agreement; do not save that evidence again.
 - a subject you had to piece together from several Pages and sources, that no
-  Page holds and others will need → propose it with `create_page`,
-  `author: "agent"` and the nearest existing Page as its parent. A Page is
+  Page holds and others will need → use `suggest` with an item whose `target` is
+  `"page"` and whose `note` names the missing subject and why it matters.
+  Include relevant source references in `evidence`. A Page is
   research done once and kept current, so the next person reads it instead of
   repeating yours; curation decides whether it joins the tree and writes it.
 - a growth plan a member has accepted as the plan of record → `save_data` the
   plan's text, so the company keeps it as the record. When they want it kept
-  current as a Page, `create_page` with `author: "user"` and a
-  `requested_purpose`; it takes no body, and curation writes the Page from the
+  current as a Page, `create_node` with `node.kind="page"`.
+  In `node`, include the nearest parent’s `parent_id` and current
+  `parent_expected_rev`, a specific `title` and a `requested_purpose`.
+  Curation writes the Page from the
   sources. Then offer a structure lock; never apply one they did not agree to.
 
 Announce new evidence or testimony in one line and save it with `save_data`

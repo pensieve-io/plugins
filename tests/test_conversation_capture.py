@@ -1851,10 +1851,13 @@ def test_baseline_mid_turn_does_not_queue_orphan_outputs(tmp_path, monkeypatch, 
     assert pending(state) == 0
 
 
-def test_nested_write_keeps_native_identity_once_without_inputs_or_outputs(tmp_path, monkeypatch):
+@pytest.mark.parametrize("tool", ["edit_page", "create_node", "edit_node"])
+def test_nested_write_keeps_native_identity_once_without_inputs_or_outputs(
+    tmp_path, monkeypatch, tool
+):
     path, cfg, state, calls, run = setup(tmp_path, monkeypatch)
     native = native_call(call_id="exec-write")
-    native["payload"]["item"].update(tool="edit_page", arguments={"secret": "PRIVATE"})
+    native["payload"]["item"].update(tool=tool, arguments={"secret": "PRIVATE"})
     append(
         path,
         {"type": "turn_context", "payload": {"turn_id": "turn-one"}},
@@ -1878,7 +1881,7 @@ def test_nested_write_keeps_native_identity_once_without_inputs_or_outputs(tmp_p
         e for e in events(calls) if e.get("capture", {}).get("tool_call_id") == "exec-write"
     ]
     assert len(captured) == 1
-    assert captured[0]["content"] == "mcp__pensieve__edit_page"
+    assert captured[0]["content"] == "mcp__pensieve__" + tool
     assert "PRIVATE" not in json.dumps(events(calls))
     assert "Destination company" not in json.dumps(events(calls))
 
@@ -2839,6 +2842,13 @@ def test_generic_help_never_counts_as_company_exposure(tmp_path, monkeypatch, cl
         ("Pensieve", "read"),
         # A company tool naming a context counts under any server name.
         ("acme", "get_tree"),
+        ("acme", "create_node"),
+        ("acme", "edit_node"),
+        ("acme", "suggest"),
+        ("acme", "change_group"),
+        ("acme", "change_topic"),
+        ("acme", "change_member_access"),
+        ("acme", "triage"),
     ],
 )
 def test_unbound_pensieve_connections_still_stop_capture(
@@ -2946,6 +2956,10 @@ def test_context_use_recognises_company_calls(name, namespace, arguments, contex
         "https://user@app.pensieve.uk/r/12/page/1",
         "https://app.pensieve.uk:invalid/r/12/page/1",
         "https://app.pensieve.uk/r/12/page/1/extra",
+        "https://app.pensieve.uk/r/12/conversation/1",
+        f"https://app.pensieve.uk/r/12/conversation/{SESSION}/turn/0",
+        f"https://app.pensieve.uk/r/12/conversation/{SESSION}/turn/1?anchor=through-3",
+        "https://app.pensieve.uk/r/12/action/1?anchor=through-3",
         "https://app.pensieve.uk/r/0/page/1",
         "https://app.pensieve.uk/r/12/page/1?anchor=slide-1",
         "https://app.pensieve.uk/r/12/data/1?anchor=slide-1&anchor=slide-2",
@@ -2960,10 +2974,14 @@ def test_reference_context_rejects_noncanonical_routing(identifier):
 
 
 @pytest.mark.parametrize("client", ["claude", "codex"])
-def test_citation_only_second_company_reads_stop_capture(tmp_path, monkeypatch, client):
+@pytest.mark.parametrize(
+    "reference",
+    ["page/1", "action/1", "goal/1", f"conversation/{SESSION}", f"conversation/{SESSION}/turn/1"],
+)
+def test_citation_only_second_company_reads_stop_capture(tmp_path, monkeypatch, client, reference):
     path, cfg, state, calls, run = setup(tmp_path, monkeypatch, client)
     call = pensieve_call(client, "citation", None, tool="read", server="opaque")
-    arguments = {"identifier": "https://app.pensieve.uk/r/12/page/1"}
+    arguments = {"identifier": f"https://app.pensieve.uk/r/12/{reference}"}
     if client == "claude":
         call["message"]["content"][0]["input"] = arguments
     else:
@@ -2976,7 +2994,7 @@ def test_citation_only_second_company_reads_stop_capture(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("reset_offset", [False, True])
-@pytest.mark.parametrize("old_version", [None, 2])
+@pytest.mark.parametrize("old_version", [None, 2, 3])
 def test_upgraded_spool_cannot_upload_or_restart_unverified_old_history(
     tmp_path, monkeypatch, reset_offset, old_version
 ):

@@ -15,7 +15,7 @@ from secret_masking import MASK, mask_secrets
 
 # Local exposure coverage, independent of the upload protocol. Increment when
 # previously consumed parent records could contain newly recognised exposure.
-CONTEXT_BOUNDARY_VERSION = 3
+CONTEXT_BOUNDARY_VERSION = 4
 # Turns held for a conversation's first company stay in the private spool. Past
 # this many bytes the conversation stops holding, so one that never names a
 # company cannot fill the spool that queued uploads share.

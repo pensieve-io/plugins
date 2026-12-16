@@ -62,6 +62,13 @@ COMPANY_TOOLS = {
     "search_changes",
     "read_change",
     "save_data",
+    "create_node",
+    "edit_node",
+    "suggest",
+    "change_topic",
+    "change_group",
+    "change_member_access",
+    "triage",
     "create_page",
     "edit_page",
     "delete_page",
@@ -283,6 +290,14 @@ def mcp_tool(name: object, namespace: object) -> tuple[str, str] | None:
     return (server, tool) if name.startswith("mcp__") and server else None
 
 
+# Mirror shared/graph_references.py for reads that omit context_id.
+REFERENCE_PATH = re.compile(
+    r"/r/([1-9]\d*)/(?:"
+    r"(page|data|decision|action|goal|correction|transcript)/[1-9]\d*"
+    r"|(?i:conversation/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:/turn/[1-9]\d*)?))"
+)
+
+
 def reference_context(identifier: object) -> int | None:
     """The company named by a read's canonical production Pensieve links.
 
@@ -306,9 +321,7 @@ def reference_context(identifier: object) -> int | None:
                 or url.fragment
             ):
                 return None
-            match = re.fullmatch(
-                r"/r/([1-9]\d*)/(page|data|decision|correction|transcript)/[1-9]\d*", url.path
-            )
+            match = REFERENCE_PATH.fullmatch(url.path)
             if match is None:
                 return None
             query = (
@@ -472,6 +485,8 @@ def normalise(
                 and item.get("server") == "pensieve"
                 and item.get("tool")
                 in {
+                    "create_node",
+                    "edit_node",
                     "create_page",
                     "edit_page",
                     "move_page",

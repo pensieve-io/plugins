@@ -221,10 +221,12 @@ turning sharing off does not remove a briefing from the model's working memory.
 The local guard is conservative: an attempt to call another company may stop
 saving even if the server later rejects that call. It does not duplicate server
 validation, infer safety from arbitrary error text, or identify a provider for
-tool redirection. Local boundary version 3 fences spools consumed before URL
-exposure detection: pending content is discarded and those conversations cannot
-resume saving. Start a new conversation after upgrading; already accepted
-history is retained. This local boundary version does not change wire protocol 2.
+tool redirection. Local boundary version 4 covers Action, Goal, conversation and
+turn links, plus node writes, suggestions and permission tools on renamed
+servers. Older spools may have missed a company switch. The helper discards
+their pending content and stops saving those conversations. Start a new
+conversation after upgrading. Previously accepted history is retained.
+This local boundary version does not change wire protocol 2.
 When a second company appears, saving stops for the rest of the host conversation.
 The current turn's unsent events are withdrawn and later markers cannot restart
 saving, even for the first company, because both companies remain in the model's
