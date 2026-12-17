@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install 'pytest>=8,<9' 'PyYAML>=6,<7' ruff
+      - run: python -m pip install -r tests/requirements.txt
       - run: python -m pytest
       - run: ruff check .
       - run: ruff format --check .
