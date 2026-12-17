@@ -147,6 +147,44 @@ test('an answer that read Pensieve gets one sources row, and only then', async (
   expect(seen.placed.filter(id => id.startsWith('sources-'))).toEqual(['sources-t1'])
 })
 
+test('the sources preview fits the viewport and expands to every original link', async ($, on) => {
+  const texts: Record<string, string> = {}
+  engine(on, { texts })
+  const titles = ['👩‍💻資料'.repeat(12), 'Customer feedback', 'Sales forecast', 'Hiring plan']
+  const links = titles.map((_, i) => `https://app.pensieve.uk/r/4242/page/${i + 1}`)
+  for (const [i, title] of titles.entries()) {
+    texts[READ] = `# ${title}\n\n**Ref:** [${title}](${links[i]})`
+    await call($, { tool: READ, identifier: `page:${i + 1}` })
+  }
+  await $.turn.complete(turn('sizes'))
+
+  for (const surface of SURFACES) {
+    for (const [columns, shown] of [[5, 0], [18, 0], [44, 1], [55, 2], [80, 3], [160, 3]] as const) {
+      const ui = await $.ui.mount({
+        plugin: 'pensieve', component: 'Placed', surface, viewport: { columns, rows: 24 },
+        props: { id: 'sources-sizes', plugin: 'pensieve' },
+      })
+      const toggle = { key: 'toggle:sources-sizes' }
+      const row = await ui.find({ type: 'Box', key: 'row:sources-sizes' })
+      expect(row?.props.height).toBe(1)
+      expect(row?.text.endsWith(shown ? `+${titles.length - shown} more` : '▸')).toBe(true)
+      const preview = await ui.findAll({ type: 'Link' })
+      expect(preview.map(link => link.props.href)).toEqual(links.slice(0, shown))
+      if (columns === 44) expect(await ui.find({ type: 'Text', text: '👩‍💻資料👩‍💻資…' })).toBeDefined()
+      if (columns === 160) expect(await ui.find({ type: 'Text', text: titles[0] })).toBeDefined()
+      await ui.press(toggle)
+      const expanded = await ui.findAll({ type: 'Link' })
+      expect(expanded.map(link => link.props.href)).toEqual(links)
+      for (const title of titles) {
+        expect(await ui.find({ type: 'Text', text: title })).toBeDefined()
+      }
+      await ui.press(toggle)
+      expect((await ui.findAll({ type: 'Link' })).length).toBe(shown)
+      await ui.unmount()
+    }
+  }
+})
+
 test("the indicator follows the plugin's own answers", async ($, on) => {
   let answer = STATUS
   engine(on, { block: () => answer })

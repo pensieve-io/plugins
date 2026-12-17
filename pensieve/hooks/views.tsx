@@ -72,6 +72,53 @@ export function contextName(names: Names, id: unknown): string {
 }
 
 const NAMES_SHOWN = 3
+const MIN_TITLE_COLUMNS = 8
+// Leave space for the conversation's gutters when sizing from the viewport.
+const ROW_GUTTERS = 4
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' })
+
+// Keep composed characters intact. Allow two cells for potentially wide
+// graphemes, including CJK and emoji, even on surfaces that draw them narrower.
+function fitTitle(title: string, columns: number): { text: string; used: number } {
+  const line = title.replace(/\s+/g, ' ').trim()
+  let used = 0
+  let text = ''
+  for (const { segment, index } of graphemes.segment(line)) {
+    const cells = /^[\x20-\x7e]$/.test(segment) ? 1 : 2
+    const last = index + segment.length === line.length
+    if (used + cells + (last ? 0 : 1) > columns) {
+      return { text: text.trimEnd() + '…', used: used + 1 }
+    }
+    text += segment
+    used += cells
+  }
+  return { text, used }
+}
+
+// Reserve the hidden count, then fit the shortest titles first so a long
+// first title can use any spare columns. Render in the original read order.
+function preview(sources: PensieveRef[], room: number) {
+  if (room <= SEP.length) return { names: [], more: '' }
+  const candidates = sources.slice(0, NAMES_SHOWN).map((read, index) => ({
+    index, width: fitTitle(read.title, room).used,
+  }))
+  for (let n = candidates.length; n > 0; n--) {
+    const more = n < sources.length ? `${SEP}+${sources.length - n} more` : ''
+    let available = room - n * SEP.length - more.length
+    const visible = candidates.slice(0, n)
+    const minimum = visible.reduce((total, { width }) => total + Math.min(width, MIN_TITLE_COLUMNS), 0)
+    if (available < minimum) continue
+    const names = sources.slice(0, n)
+    visible.sort((a, b) => a.width - b.width).forEach(({ index }, i) => {
+      const read = names[index]!
+      const { text, used } = fitTitle(read.title, Math.floor(available / (n - i)))
+      available -= used
+      names[index] = { ...read, title: text }
+    })
+    return { names, more }
+  }
+  return { names: [], more: '' }
+}
 
 /** Describe the reads the server returned for this turn. */
 function sourcesLine(sources: PensieveRef[]): string {
@@ -96,29 +143,32 @@ export function drawSources(
   ui: Ui,
   id: string,
   sources: PensieveRef[],
+  columns: number | undefined,
   isExpanded: boolean,
   onToggle: () => Promise<unknown>,
 ): RenderElement {
   const { Box, Text, Button } = ui
+  const width = Math.max(1, (columns ?? 80) - ROW_GUTTERS)
+  const full = sourcesLine(sources)
+  const compact = count(sources.length, 'source')
+  // Two columns for the mark and space, two for the space and toggle.
+  const summary = [full, compact, String(sources.length)].find(line => line.length + 4 <= width)
+  const { names, more } = isExpanded || !summary
+    ? { names: [], more: '' }
+    : preview(sources, width - summary.length - 4)
   const head = (
-    <Box key={`row:${id}`}>
-      <Text color={BRAND}>{MARK} </Text>
+    <Box key={`row:${id}`} height={1} overflow="hidden">
+      {summary && <Text color={BRAND}>{MARK} </Text>}
       <Button key={`toggle:${id}`} plain hover={{ scope: `row:${id}`, color: BRAND }} onPress={onToggle}>
-        {sourcesLine(sources)} <Text dimColor>{isExpanded ? OPEN : CLOSED}</Text>
+        {summary && `${summary} `}<Text dimColor>{isExpanded ? OPEN : CLOSED}</Text>
       </Button>
-      {!isExpanded &&
-        sources.slice(0, NAMES_SHOWN).map(read => (
-          <Box>
-            <Text dimColor>{SEP}</Text>
-            {named(ui, clip(read.title, 40), read.link)}
-          </Box>
-        ))}
-      {!isExpanded && sources.length > NAMES_SHOWN && (
-        <Text dimColor>
-          {SEP}
-          +{sources.length - NAMES_SHOWN} more
-        </Text>
-      )}
+      {names.map(read => (
+        <Box key={`preview:${id}:${read.ref}`}>
+          <Text dimColor>{SEP}</Text>
+          {named(ui, read.title, read.link)}
+        </Box>
+      ))}
+      {more && <Text dimColor>{more}</Text>}
     </Box>
   )
   if (!isExpanded) {

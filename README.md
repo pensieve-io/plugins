@@ -41,8 +41,9 @@ aside when it cannot draw, and Claude Code's own display takes its place.
 - **Indicator:** beside the prompt, the Pensieve mark, the context this
   conversation works in and a dot for whether it is being saved. It shows from
   the session's start, and says "no context yet" until the conversation has one.
-- **Sources line:** after a turn reads an identifiable Page or source, one
-  expandable line links to each item in Pensieve.
+- **Sources line:** after a turn reads a Page or source, a single row shows
+  the count and up to three linked titles that fit. Expand it to see the
+  full list with each title on its own row.
 - **Status card:** `/pensieve:status`, `/pensieve:pause` and
   `/pensieve:resume` answer in a card that shows whether this conversation is
   being saved and to which context, with a button to pause or resume.
