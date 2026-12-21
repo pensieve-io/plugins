@@ -1,0 +1,367 @@
+"""Prove what a forked conversation inherited, so it can be saved as a branch.
+
+A fork (Claude's `--fork-session`, a desktop rewind or an edited earlier
+message, Codex's `fork`) is a new host conversation whose window already holds
+its parent's turns. It may be saved only when this machine can prove which
+company those turns used; it then saves its own new turns, linked to the
+parent's last shared one, and never uploads an inherited turn again.
+
+The proof is the parent's own record: its spool here, read with the current
+exposure parser, or else Pensieve's record of the parent's one company. The
+fork's copied history and the parent's unread tail are read again as well, so
+nothing the window holds is taken on trust. Any doubt refuses the fork.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import sqlite3
+import stat
+import time
+from contextlib import closing
+from pathlib import Path
+
+from capture_adapters import normalise, parse_marker
+from capture_state import CONTEXT_BOUNDARY_VERSION
+from context_receipt import accepted_contexts, conversation_id, json_object
+
+# A fork's source is named among its first records, before any turn.
+HEADER_RECORDS = 64
+MAX_HEADER_RECORD_BYTES = 1024 * 1024
+# The parent's turns written since its last hook: read again, or not vouched for.
+MAX_TAIL_BYTES = 4 * 1024 * 1024
+LOOKUP_TIMEOUT_SECONDS = 1.0
+
+
+class ForkPending(Exception):
+    """This hook could not decide; the conversation's next hook asks again."""
+
+
+class ForkRefused(Exception):
+    """The inherited history cannot be saved; the reason names the stop."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def fork_source(handle, client: str, session: str) -> str | None:
+    """The conversation the host says this one was forked from, if any."""
+    handle.seek(0)
+    for index in range(HEADER_RECORDS):
+        line = handle.readline(MAX_HEADER_RECORD_BYTES + 1)
+        record = json_object(line) if line.endswith(b"\n") else None
+        if record is None:
+            return None
+        if client == "codex":
+            payload = record.get("payload")
+            source = payload.get("forked_from_id") if isinstance(payload, dict) else None
+            parent = conversation_id(source) if index == 0 else None
+            return parent if parent != session else None
+        if record.get("type") == "derived-from":
+            sessions = record.get("sessions")
+            if (
+                isinstance(sessions, list)
+                and len(sessions) == 1
+                and isinstance(sessions[0], dict)
+                and sessions[0].get("type") == "claude_code_session"
+                and sessions[0].get("via") == "fork"
+            ):
+                parent = conversation_id(sessions[0].get("id"))
+                return parent if parent != session else None
+            return None
+        if "uuid" in record:
+            return None  # Its turns have begun; no source was named before them.
+    return None
+
+
+def record_contexts(record: dict, client: str, session: str, parent: str, adapter: dict) -> set:
+    """Every company one transcript record shows the window was given."""
+    used = {
+        item["context_id"]
+        for item in normalise(record, client, session, adapter)
+        if item["kind"] == "context_use"
+    }
+    # A copied briefing still names the conversation it was first delivered to.
+    for text in accepted_contexts(record, session, session, client):
+        for owner in (session, parent):
+            marker = parse_marker(text, client, owner)
+            if marker and marker["context_id"] is not None:
+                used.add(marker["context_id"])
+    return used
+
+
+def complete_lines(handle, deadline: float):
+    """Each finished record with its offset; a partial last line is left for later."""
+    while True:
+        offset = handle.tell()
+        line = handle.readline()
+        if not line.endswith(b"\n"):
+            return
+        if time.monotonic() >= deadline:
+            raise ForkPending
+        yield offset, line
+
+
+def open_private(path: Path):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    handle = os.fdopen(os.open(path, flags), "rb")
+    if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+        handle.close()
+        raise OSError("not a regular file")
+    return handle
+
+
+def parent_offsets(path: Path, deadline: float) -> dict[str, int]:
+    """Where each of the parent's records sits in its own transcript, by record id."""
+    known = {}
+    with open_private(path) as handle:
+        for offset, line in complete_lines(handle, deadline):
+            record = json_object(line)
+            if record and isinstance(record.get("uuid"), str):
+                known[record["uuid"]] = offset
+    return known
+
+
+def claude_prefix(handle, known: dict, session: str, parent: str, deadline: float):
+    """Where the copied history ends, the parent offsets it covers and its companies.
+
+    A copied record keeps its parent's record id, so the fork's own turns begin
+    at the first id the parent never wrote. None may be copied after that: a
+    later one would be an inherited turn uploaded as new.
+    """
+    handle.seek(0)
+    shared, used, adapter, boundary = [], set(), {}, None
+    for offset, line in complete_lines(handle, deadline):
+        record = json_object(line)
+        if record is None:
+            raise ForkRefused("inherited_history")
+        inherited = record.get("uuid") in known
+        if boundary is None and "uuid" in record and not inherited:
+            boundary = offset
+        if boundary is not None:
+            if inherited:
+                raise ForkRefused("inherited_history")
+            continue
+        if inherited:
+            shared.append(known[record["uuid"]])
+        used |= record_contexts(record, "claude", session, parent, adapter)
+    if not shared:
+        # Nothing ties this file to the parent's, so no turn in it is proven new.
+        raise ForkRefused("inherited_history")
+    return handle.tell() if boundary is None else boundary, shared, used
+
+
+def codex_prefix(handle, session: str, parent: str, deadline: float):
+    """Everything written before this fork's first hook is inherited, never uploaded."""
+    handle.seek(0)
+    used, adapter = set(), {}
+    for _offset, line in complete_lines(handle, deadline):
+        record = json_object(line)
+        if record is None:
+            raise ForkRefused("inherited_history")
+        used |= record_contexts(record, "codex", session, parent, adapter)
+    return handle.tell(), used
+
+
+def parent_spool(root: Path, client: str, parent: str):
+    """The parent's spool on this machine, opened read-only, or None without one."""
+    path = root / f"{client}-{parent}.sqlite3"
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or stat.S_IMODE(info.st_mode) != 0o600
+        or info.st_uid != os.getuid()
+    ):
+        return None
+    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def vouched(db, client: str, parent: str, deadline: float) -> tuple[dict, set] | None:
+    """The parent's state and companies, when its spool observed its whole history.
+
+    A spool read by an older parser, stopped, or reset cannot vouch. What the
+    parent wrote after its last hook is read here, since the fork may hold it.
+    """
+    row = db.execute("SELECT body FROM state WHERE id=1").fetchone()
+    try:
+        state = json.loads(row[0]) if row else None
+    except ValueError:
+        return None
+    if (
+        not isinstance(state, dict)
+        or state.get("context_boundary_version") != CONTEXT_BOUNDARY_VERSION
+        or type(state.get("offset")) is not int
+        or not isinstance(state.get("path"), str)
+    ):
+        return None
+    used = set(state.get("contexts_used") or [])
+    if state.get("capture_stopped"):
+        if state.get("blocked_reason") == "multiple_contexts" or len(used) > 1:
+            raise ForkRefused("multiple_contexts")
+        return None
+    try:
+        handle = open_private(Path(state["path"]))
+    except OSError:
+        return None
+    with handle:
+        details = os.fstat(handle.fileno())
+        unread = details.st_size - state["offset"]
+        if (state.get("file_id") or [None, None])[
+            1
+        ] != details.st_ino or not 0 <= unread <= MAX_TAIL_BYTES:
+            return None
+        handle.seek(state["offset"])
+        adapter = copy.deepcopy(state.get("adapter") or {})
+        for _offset, line in complete_lines(handle, deadline):
+            record = json_object(line)
+            if record is None:
+                return None
+            used |= record_contexts(record, client, parent, parent, adapter)
+    return state, used
+
+
+def branch_point(db, client: str, parent: str, shared: list, header: dict) -> dict | None:
+    """The parent's last saved event the fork still holds, with the scope it was saved under.
+
+    Unknown stays unknown: no anchor means no link, never the parent's latest turn.
+    """
+    if client == "codex":
+        end = header.get("forked_from_ordinal_exclusive")
+        if type(end) is not int or end <= 0:
+            return None
+        wanted, held = end - 1, None
+    else:
+        wanted, held = max(shared), set(shared)
+    rows = db.execute(
+        "SELECT a.ordinal,a.event_id,s.owner,s.context,s.generation "
+        "FROM anchors a JOIN segments s ON s.id=a.segment "
+        "WHERE a.ordinal<=? AND s.retired=0 ORDER BY a.ordinal DESC",
+        (wanted,),
+    )
+    for row in rows:
+        if client == "codex" and row["ordinal"] != wanted:
+            return None
+        if held is None or row["ordinal"] in held:
+            return {
+                "reference": {"host_conversation_id": parent, "event_id": row["event_id"]},
+                "scope": [row["owner"], row["context"], row["generation"]],
+            }
+    return None
+
+
+def fork_endpoint(upload_endpoint: str) -> str:
+    return upload_endpoint.rsplit("/", 1)[0] + "/fork"
+
+
+def inherit_company(
+    endpoint: str, token: str, client: str, session: str, parent: str, timeout: float
+) -> tuple[str, int | None]:
+    """Have Pensieve give this fork its parent's one company, and say which it is.
+
+    `company` names it, `stopped` means the parent may not be saved anywhere,
+    `unknown` that Pensieve holds no record of the parent, and `unanswered` that
+    this service cannot say (an older one, or a refused proof). A timeout or an
+    outage raises `ForkPending`.
+    """
+    from context_briefing import request
+
+    body = {"client": client, "session_id": session, "parent_id": parent}
+    code, result = request(fork_endpoint(endpoint), token, body, timeout)
+    if code == 200 and isinstance(result, dict):
+        answer, context = result.get("parent"), result.get("context_id")
+        if answer == "company" and type(context) is int and context > 0:
+            return "company", context
+        if answer in {"stopped", "unknown"}:
+            return answer, None
+        raise ForkPending
+    if code in {204, 401, 403, 404}:
+        return "unanswered", None
+    raise ForkPending
+
+
+def prove_fork(
+    handle,
+    path: Path,
+    root: Path,
+    client: str,
+    session: str,
+    parent: str,
+    *,
+    endpoint: str,
+    token: str | None,
+    deadline: float,
+) -> dict:
+    """What the fork inherits: where its own turns begin, its company and its branch point.
+
+    Raises `ForkRefused` when the history cannot be saved and `ForkPending`
+    when this hook ran out of time, the parent is busy, or Pensieve did not answer.
+    """
+    handle.seek(0)
+    header = (json_object(handle.readline(MAX_HEADER_RECORD_BYTES)) or {}).get("payload")
+    header = header if isinstance(header, dict) else {}
+    try:
+        spool = parent_spool(root, client, parent)
+    except sqlite3.DatabaseError:
+        raise ForkPending from None
+    with closing(spool) if spool is not None else closing(sqlite3.connect(":memory:")) as db:
+        try:
+            local = vouched(db, client, parent, deadline) if spool is not None else None
+        except sqlite3.OperationalError:
+            raise ForkPending from None  # The parent's own hook holds its spool.
+        except sqlite3.DatabaseError:
+            local = None
+        if client == "claude":
+            sibling = path.with_name(parent + ".jsonl")
+            sources = [sibling] + ([Path(local[0]["path"])] if local else [])
+            for source in sources:
+                try:
+                    known = parent_offsets(source, deadline)
+                    break
+                except OSError:
+                    continue
+            else:
+                raise ForkRefused("inherited_history")
+            offset, shared, used = claude_prefix(handle, known, session, parent, deadline)
+        else:
+            shared = []
+            offset, used = codex_prefix(handle, session, parent, deadline)
+        if local:
+            used |= local[1]
+        remaining = deadline - time.monotonic()
+        if token is None:
+            answer, company = "unanswered", None
+        elif remaining <= 0.2:
+            raise ForkPending
+        else:
+            answer, company = inherit_company(
+                endpoint, token, client, session, parent, min(LOOKUP_TIMEOUT_SECONDS, remaining / 2)
+            )
+        if answer == "stopped":
+            raise ForkRefused("multiple_contexts")
+        if company is not None:
+            used.add(company)
+        if local is None and company is None:
+            # Neither this machine nor Pensieve can say what the parent used.
+            raise ForkRefused("inherited_history")
+        if len(used) > 1:
+            raise ForkRefused("multiple_contexts")
+        try:
+            link = branch_point(db, client, parent, shared, header) if local else None
+        except sqlite3.DatabaseError:
+            link = None
+    return {
+        "offset": offset,
+        "contexts": sorted(used),
+        "fork_parent": link,
+        "parent_path": local[0]["path"] if local else str(path.with_name(parent + ".jsonl")),
+        "subagent_offsets": (local[0].get("subagent_offsets") or {}) if local else {},
+        "vouched": local is not None,
+    }

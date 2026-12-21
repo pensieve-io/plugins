@@ -463,15 +463,18 @@ def test_upgrade_keeps_legacy_outbox_exact_and_does_not_enrich_old_turn(tmp_path
 
 
 @pytest.mark.parametrize(
-    "scope,endpoint",
+    "scope,endpoint,linked",
     [
-        ("same", 4),
-        ("same", 6),
-        ("same", 5),
-        ("other", 4),
+        ("same", 4, True),
+        ("same", 6, True),
+        # No saved event sits at this ordinal: unknown ancestry is never guessed.
+        ("same", 5, False),
+        ("other", 4, False),
     ],
 )
-def test_codex_fork_never_captures_inherited_history(tmp_path, monkeypatch, scope, endpoint):
+def test_codex_fork_saves_its_own_turns_as_a_branch_of_one_company(
+    tmp_path, monkeypatch, scope, endpoint, linked
+):
     path, cfg, state, calls, run = setup(tmp_path, monkeypatch)
     answer = assistant()
     answer["ordinal"] = 3
@@ -497,6 +500,9 @@ def test_codex_fork_never_captures_inherited_history(tmp_path, monkeypatch, scop
                 "forked_from_ordinal_exclusive": endpoint,
             },
         },
+        # The host copies the parent's history into the fork's own file.
+        user(),
+        answer,
     )
 
     def fork_run(event):
@@ -515,10 +521,20 @@ def test_codex_fork_never_captures_inherited_history(tmp_path, monkeypatch, scop
         assistant("Fork answer"),
     )
     fork_run("Stop")
-    assert events(calls) == source_events
+    branch = events(calls)[len(source_events) :]
     fork_db = capture.connect_state(state, "codex", fork)
-    assert capture.load_state(fork_db)["capture_stopped"] is True
+    stopped = capture.load_state(fork_db).get("capture_stopped")
     fork_db.close()
+    if scope == "other":
+        # The window holds the parent's company; a second one stops the fork.
+        assert branch == [] and stopped is True
+    else:
+        assert [event["content"] for event in branch] == ["Fork prompt", "Fork answer"]
+        assert stopped is None
+        expected = source_events[1 if endpoint == 4 else 2]["event_id"]
+        assert branch[0]["capture"].get("parent") == (
+            {"host_conversation_id": SESSION, "event_id": expected} if linked else None
+        )
     # The source remains independently resumable and is never relinked to the fork.
     append(path, user("Original continues"), hook_record(), assistant("Original answer"))
     run()
@@ -1048,6 +1064,23 @@ def test_private_spool_and_removed_profile_preserve_pending_without_upload(tmp_p
 def test_endpoint_cannot_redirect_upload_keys(endpoint):
     with pytest.raises(ValueError):
         capture.checked_endpoint(endpoint)
+
+
+def test_a_restart_that_renumbers_the_volume_does_not_stop_saving(tmp_path, monkeypatch):
+    """macOS gives a volume a new device number at boot: 25 of 28 live spools on 2026-12-21."""
+    path, _cfg, state, calls, run = setup(tmp_path, monkeypatch)
+    append(path, user(), hook_record(), assistant())
+    run()
+    with sqlite3.connect(next(state.glob("*.sqlite3"))) as db:
+        body = json.loads(db.execute("SELECT body FROM state").fetchone()[0])
+        body["file_id"][0] += 4
+        db.execute("UPDATE state SET body=?", (json.dumps(body),))
+    append(path, user("After the restart"), hook_record(), assistant("Still saved"))
+    run()
+    assert [event["content"] for event in events(calls)][-2:] == [
+        "After the restart",
+        "Still saved",
+    ]
 
 
 def test_source_replacement_pauses_without_removing_unacked_events(tmp_path, monkeypatch):

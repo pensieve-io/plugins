@@ -155,7 +155,7 @@ def test_a_not_saving_notice_is_shown_once_per_conversation_and_reason(
 
 @pytest.mark.parametrize(
     "stop,reason",
-    [("capture_upgrade", "plugin was updated"), ("inherited_history", "forked from another")],
+    [("capture_upgrade", "plugin was updated"), ("inherited_history", "a fork or a rewind")],
 )
 def test_a_stop_only_this_machine_knows_of_is_never_silent(tmp_path, monkeypatch, stop, reason):
     """These stopped saving for good and said nothing: 866 local spools on 2026-12-21."""

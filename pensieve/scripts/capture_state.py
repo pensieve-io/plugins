@@ -53,7 +53,12 @@ def drop_held(db, state: dict, *, abandon: bool = False) -> None:
 
     `abandon` also stops the conversation holding later turns.
     """
-    for turn in state.pop("held_turns", []):
+    held = state.pop("held_turns", [])
+    if held:
+        # The turns after the fork point are gone, so the next saved turn no
+        # longer follows it directly.
+        state["fork_parent"] = None
+    for turn in held:
         db.execute(
             "DELETE FROM events WHERE segment IS NULL AND turn_group=?",
             (turn["group"],),
@@ -81,7 +86,8 @@ def may_hold(state: dict, configured: dict, marker: dict, offset: int) -> bool:
     ):
         return False
     if context is None:
-        return not state.get("contexts_used")
+        # A fork starts with its parent's company, which is not yet its own choice.
+        return state.get("contexts_used", []) == state.get("inherited_contexts", [])
     return marker["capture_generation"] is None and marker.get("consent") == "unknown"
 
 
@@ -365,7 +371,7 @@ def apply_item(
                         (state.get("turn_group"),),
                     ).fetchone()[0]
                 )
-                state.update(phase="holding", segment=None, tail=None, fork_parent=None)
+                state.update(phase="holding", segment=None, tail=None)
                 return
             # Sharing is off or the key changed: none of the held turns can
             # be attributed either.
@@ -416,6 +422,10 @@ def apply_item(
         for row in rows:
             event = json.loads(row["body"])
             if "capture" in event:
+                fork = state.pop("fork_parent", None)
+                if fork and fork["scope"] == state["scope"]:
+                    # The branch's first saved event follows its parent's last shared one.
+                    event["capture"]["parent"] = fork["reference"]
                 link_event(state, event, segment, session)
                 db.execute(
                     "UPDATE events SET body=? WHERE id=?", (encoded(event).decode(), row["id"])

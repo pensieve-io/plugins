@@ -43,6 +43,7 @@ from capture_config import (
     private_lock,
     profiles,
 )
+from capture_fork import ForkPending, ForkRefused, fork_source, prove_fork
 from capture_health import read_health, record_health
 from capture_pause import conversation_command, pause_state
 from capture_protocol import HEADER, MAX_BATCH_BYTES, MAX_BATCH_EVENTS, VERSION, check
@@ -215,6 +216,8 @@ def scan(
     *,
     allow_new_file: bool = False,
     settle=None,
+    endpoint: str | None = None,
+    proof_config: Path | None = None,
 ) -> None:
     # Anchors contain identities only and share the spool's size bounds.
     db.execute(
@@ -251,6 +254,11 @@ def scan(
                 observed_revocations=revocations,
             )
             return
+        if state["offset"] is None:
+            # A fork's first hook can come before its host writes the file that
+            # names its parent. Decide once it exists.
+            state["fork_pending"] = True
+            return
         raise
     with os.fdopen(fd, "rb") as handle:
         details = os.fstat(handle.fileno())
@@ -269,6 +277,9 @@ def scan(
                     observed_revocations=revocations,
                 )
                 return
+            if not header and state["offset"] is None:
+                state["fork_pending"] = True
+                return
             try:
                 metadata = json.loads(header)
             except ValueError:
@@ -278,9 +289,6 @@ def scan(
                 or conversation_id(metadata.get("payload", {}).get("id")) != session
             ):
                 raise ValueError("Codex transcript belongs to a different conversation")
-            if metadata["payload"].get("forked_from_id"):
-                discard_conversation(db, state, "inherited_history")
-                return
         file_id = [details.st_dev, details.st_ino]
         if state.get("awaiting_source_creation") and state.get("path") == str(path):
             state.pop("awaiting_source_creation")
@@ -339,13 +347,42 @@ def scan(
             state.pop("revocation_cutovers", None)
             # Skipping prior bytes does not remove them from the model's window.
             # Without an observed history, no company is a safe upload target.
-            if has_prior_history(handle, details.st_size, client, session):
-                discard_conversation(db, state, "unproven_history")
+            parent = fork_source(handle, client, session)
+            if parent is None and not allow_new_file:
+                record_health(root_of(db), client, "unproven_start")
+                discard_conversation(db, state, "unproven_start")
                 return
-            handle.seek(max(0, details.st_size - MAX_RECORD_BYTES))
-            tail = handle.read(MAX_RECORD_BYTES)
-            final_newline = tail.rfind(b"\n")
-            baseline = max(0, details.st_size - MAX_RECORD_BYTES) + final_newline + 1
+            if parent is None:
+                if has_prior_history(handle, details.st_size, client, session):
+                    discard_conversation(db, state, "unproven_history")
+                    return
+                handle.seek(max(0, details.st_size - MAX_RECORD_BYTES))
+                tail = handle.read(MAX_RECORD_BYTES)
+                final_newline = tail.rfind(b"\n")
+                baseline = max(0, details.st_size - MAX_RECORD_BYTES) + final_newline + 1
+            else:
+                # A fork saves as a branch of its parent once that parent's
+                # company is proven; its copied history is never read as new.
+                try:
+                    baseline = adopt_fork(
+                        db,
+                        state,
+                        handle,
+                        path,
+                        client,
+                        session,
+                        parent,
+                        endpoint,
+                        proof_config,
+                        deadline,
+                    )
+                except ForkPending:
+                    state["fork_pending"] = True
+                    return
+                except ForkRefused as refused:
+                    discard_conversation(db, state, refused.reason)
+                    return
+            state.pop("fork_pending", None)
             state.update(
                 offset=baseline,
                 file_id=file_id,
@@ -354,13 +391,18 @@ def scan(
                 tail=None,
                 capture_turn_id=None,
             )
-            return
+            if parent is None:
+                return
+            handle.seek(baseline)
+        # The inode on this path is the file's identity. A volume's device number
+        # changes when the machine restarts, which replaces nothing.
         if (
-            state.get("file_id") != file_id
+            (state.get("file_id") or [None, None])[1] != file_id[1]
             or state.get("path") != str(path)
             or details.st_size < state["offset"]
         ):
             raise ValueError("host transcript replaced or truncated; pending capture retained")
+        state["file_id"] = file_id
         handle.seek(state["offset"])
         initial_offset = state["offset"]
         scanned = 0
@@ -452,8 +494,11 @@ def scan(
                         original_time is not None,
                         source_offset=offset,
                     )
-                    ordinal = record.get("ordinal")
-                    if client == "codex" and type(ordinal) is int and ordinal >= 0:
+                    # Where a fork of this conversation can branch from: Codex
+                    # names the record by ordinal, Claude copies it, so its place
+                    # in this file identifies it.
+                    ordinal = record.get("ordinal") if client == "codex" else offset
+                    if type(ordinal) is int and ordinal >= 0:
                         # Several visible blocks may share a native record;
                         # its last retained event is the exact fork endpoint.
                         row = db.execute(
@@ -487,6 +532,43 @@ def scan(
                     and state.get("turn_source_offset", 0) < cutover["offset"]
                 )
             ]
+
+
+def adopt_fork(
+    db, state, handle, path, client, session, parent, endpoint, proof_config, deadline
+) -> int:
+    """Take on a proven fork's inheritance and return where its own turns begin."""
+    from plugin_connection import installation_proof
+
+    token = installation_proof(proof_config, client) if proof_config and endpoint else None
+    proof = prove_fork(
+        handle,
+        path,
+        root_of(db),
+        client,
+        session,
+        parent,
+        endpoint=endpoint or "",
+        token=token,
+        deadline=deadline,
+    )
+    for context in proof["contexts"]:
+        record_context_use(db, state, context)
+    if client == "claude":
+        # The parent's subagents returned their results to the window too. Its
+        # spool read them up to its last hook; without one, all are read here.
+        state["subagent_offsets"] = dict(proof["subagent_offsets"])
+        observed = observe_subagents(db, state, Path(proof["parent_path"]), parent, deadline)
+        state["subagent_offsets"] = {}
+        if state.get("capture_stopped"):
+            raise ForkRefused("multiple_contexts")
+        if not observed:
+            if proof["vouched"]:
+                raise ForkPending
+            raise ForkRefused("inherited_history")
+    state["inherited_contexts"] = list(state.get("contexts_used", []))
+    state["fork_parent"] = proof["fork_parent"]
+    return proof["offset"]
 
 
 def observe_subagents(db, state, path: Path, session: str, deadline: float) -> bool:
@@ -1041,7 +1123,11 @@ def capture_session(
             and state["offset"] is None
             and not state.get("path")
             and not allow_new_file
+            and not isinstance(path, str)
+            and not (recover and state.get("fork_pending"))
         ):
+            # With a transcript to read, the scan decides: a fork whose parent
+            # is proven saves as a branch, and anything else stops there.
             if not recover:
                 record_health(state_root, client, "unproven_start")
             discard_conversation(db, state, "unproven_start")
@@ -1096,6 +1182,8 @@ def capture_session(
                     deadline,
                     allow_new_file=allow_new_file,
                     settle=settle,
+                    endpoint=endpoint,
+                    proof_config=proof_config,
                 )
             except (OSError, ValueError, sqlite3.DatabaseError) as exc:
                 # Loss of the source must not strand already-durable uploads.
@@ -1561,8 +1649,8 @@ NOTICES = {
     "turns cannot be proven to belong to one company; a new conversation saves again",
     "unproven_history": "the plugin could not verify this conversation's starting history, "
     "so saving stopped; use a new conversation",
-    "inherited_history": "it was forked from another conversation, whose turns it still "
-    "holds and which cannot be proven to belong to one company; a new conversation saves again",
+    "inherited_history": "it continues another conversation (a fork or a rewind) whose "
+    "company this machine and Pensieve cannot establish; a new conversation saves again",
     "capture_upgrade": "the plugin was updated while it was open and can no longer vouch for "
     "which companies its earlier turns used; anything saved before that stays saved, and a "
     "new conversation saves again",
