@@ -259,6 +259,19 @@ helper refuses a marker whose consent generation differs from the
 conversation's newest marker for the same account and company. See
 [a turn whose briefing failed](conversation-capture.md#a-turn-whose-briefing-failed).
 
+A fork whose parent has no spool on this machine asks which company the parent
+used: `POST https://mcp.pensieve.uk/hooks/fork` with the installation proof as
+bearer and `{"client", "session_id", "parent_id"}`. HTTP 200 returns
+`{"parent": "company", "context_id": N}` (the service has recorded the fork
+under that company), `{"parent": "stopped"}` (the parent may be saved nowhere,
+or the fork already used another company; the fork is stopped) or
+`{"parent": "unknown"}` (no record of the parent; nothing is recorded). 204,
+401, 403 and 404 (an older service) mean no answer, which with no local spool
+stops the fork as `inherited_history`. A timeout or server error leaves the
+fork undecided until its next hook; the request takes at most one second and
+half the hook's remaining budget. See
+[forks](conversation-capture.md#forks).
+
 Command capture hooks establish a baseline at `SessionStart`, checkpoint at
 `UserPromptSubmit` and `Stop`, and attempt a bounded flush at `SessionEnd`.
 The last hook has a one-second configured timeout on Claude and three seconds on Codex. Same-event handlers may

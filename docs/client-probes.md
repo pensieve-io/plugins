@@ -325,6 +325,23 @@ upload attempts also validated against the merged application's `UploadBatch` mo
 These probes use local synthetic services and credentials. They do not validate
 hosted approval, a production installation/update, desktop or cloud capture.
 
+### Fork capture verification — 21 December 2026
+
+Forks now save as branches, so both fork fixtures assert the opposite of the
+earlier "zero uploads": only the fork's own turn uploads, under its own
+identity, and its first event names the source's last shared event. On
+**Codex CLI 0.175.0** `--fork` passed all thirteen capture checks
+(`fork_branches_from_its_source`, `inherited_turns_never_reuploaded`); its
+transcript carries `forked_from_id`, `forked_from_ordinal_exclusive` and no
+copied history. On **Claude Code 2.1.353** the suite passed all capture and
+eighteen grounding checks (`fork_saved_as_a_branch`); `--fork-session` writes no
+`derived-from` record and stamps copied answers with `requestSessionId`, and
+its first hook (`UserPromptSubmit`) ran before the transcript existed. The
+desktop app's rewind form was checked against one real transcript, not by a
+fixture. No fixture serves `/hooks/fork`: both runs were vouched for by the
+source's local spool. The Codex fixture leaves its synthetic rollouts in the
+real `~/.codex/sessions`; remove them after a run.
+
 ### Delivery acknowledgement boundary
 
 Accepted context is a top-level JSONL `response_item` whose payload is a

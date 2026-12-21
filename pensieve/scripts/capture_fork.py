@@ -47,8 +47,32 @@ class ForkRefused(Exception):
         self.reason = reason
 
 
-def fork_source(handle, client: str, session: str) -> str | None:
-    """The conversation the host says this one was forked from, if any."""
+def copied_from(handle, session: str, deadline: float) -> str | None:
+    """The conversation whose model requests a Claude transcript was copied from.
+
+    Claude Code's `--fork-session` names no source. It copies the parent's
+    records under the new id and stamps each copied model answer with the
+    conversation that requested it (`requestSessionId`); a conversation's own
+    answers carry none. The last such stamp names the nearest ancestor that
+    answered anything, which `claude_prefix` then checks record by record.
+    """
+    handle.seek(0)
+    source = None
+    for _offset, line in complete_lines(handle, deadline):
+        if b'"requestSessionId"' not in line:
+            continue
+        record = json_object(line) or {}
+        named = conversation_id(record.get("requestSessionId"))
+        if named is not None and named != session:
+            source = named
+    return source
+
+
+def fork_source(handle, client: str, session: str, deadline: float) -> str | None:
+    """The conversation this one was forked from, if its transcript says.
+
+    Raises `ForkPending` when the transcript could not be read in time.
+    """
     handle.seek(0)
     for index in range(HEADER_RECORDS):
         line = handle.readline(MAX_HEADER_RECORD_BYTES + 1)
@@ -73,8 +97,8 @@ def fork_source(handle, client: str, session: str) -> str | None:
                 return parent if parent != session else None
             return None
         if "uuid" in record:
-            return None  # Its turns have begun; no source was named before them.
-    return None
+            break  # Its turns have begun; no source was named before them.
+    return copied_from(handle, session, deadline) if client == "claude" else None
 
 
 def record_contexts(record: dict, client: str, session: str, parent: str, adapter: dict) -> set:
@@ -142,7 +166,10 @@ def claude_prefix(handle, known: dict, session: str, parent: str, deadline: floa
         if boundary is None and "uuid" in record and not inherited:
             boundary = offset
         if boundary is not None:
-            if inherited:
+            # A record the parent wrote, or an answer another conversation
+            # requested, is a copy: after the fork's own turns began it would
+            # be an inherited turn uploaded as new.
+            if inherited or conversation_id(record.get("requestSessionId")) not in (None, session):
                 raise ForkRefused("inherited_history")
             continue
         if inherited:
@@ -336,7 +363,8 @@ def prove_fork(
         if local:
             used |= local[1]
         remaining = deadline - time.monotonic()
-        if token is None:
+        if local or token is None:
+            # The parent's own record on this machine needs no second opinion.
             answer, company = "unanswered", None
         elif remaining <= 0.2:
             raise ForkPending

@@ -106,6 +106,7 @@ def checked_endpoint(value: str) -> str:
             "/hooks/connection",
             "/hooks/recall",
             "/hooks/marker",
+            "/hooks/fork",
         }
         or (parsed.port is not None and parsed.port < 1)
     ):

@@ -299,3 +299,99 @@ def test_a_parent_keeps_its_own_head_after_it_is_forked(tmp_path, monkeypatch):
     }
     assert spool(state, SESSION)["contexts_used"] == [497]
     assert spool(state)["contexts_used"] == [497]
+
+
+@pytest.mark.parametrize(
+    "status,body,expected",
+    [
+        (200, {"parent": "company", "context_id": 497}, ("company", 497)),
+        (200, {"parent": "stopped"}, ("stopped", None)),
+        (200, {"parent": "unknown"}, ("unknown", None)),
+        (404, None, ("unanswered", None)),
+        (204, None, ("unanswered", None)),
+        (503, None, None),
+        (200, {"parent": "company", "context_id": "497"}, None),
+    ],
+)
+def test_the_lookup_reads_pensieves_answer_over_http(status, body, expected):
+    """The real request, so the route stays one the plugin is allowed to call."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from threading import Thread
+
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.path, self.headers["Authorization"], sent))
+            raw = json.dumps(body).encode() if body is not None else b""
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    Thread(target=server.handle_request, daemon=True).start()
+    endpoint = f"http://127.0.0.1:{server.server_port}/hooks/conversations"
+    try:
+        if expected is None:
+            with pytest.raises(capture_fork.ForkPending):
+                capture_fork.inherit_company(endpoint, "proof", "claude", FORK, SESSION, 2)
+        else:
+            assert (
+                capture_fork.inherit_company(endpoint, "proof", "claude", FORK, SESSION, 2)
+                == expected
+            )
+    finally:
+        server.server_close()
+    assert seen == [
+        (
+            "/hooks/fork",
+            "Bearer proof",
+            {"client": "claude", "session_id": FORK, "parent_id": SESSION},
+        )
+    ]
+
+
+def cli_copied(records, source=SESSION):
+    """Claude Code's `--fork-session`: no source record, each copied answer stamped."""
+    return [
+        dict(record, requestSessionId=source) if record.get("type") == "assistant" else record
+        for record in copied(records)
+    ]
+
+
+def test_a_cli_fork_is_known_by_the_conversation_its_copied_answers_name(tmp_path, monkeypatch):
+    """Seen on Claude Code 2.1.353: `--fork-session` writes no `derived-from`."""
+    first = turn("First")
+    _path, cfg, state, calls, _run = parent(tmp_path, monkeypatch, first)
+    shared_tail = saved(calls, SESSION)[1]
+    fork_path = tmp_path / "fork.jsonl"
+    append(fork_path, {"type": "mode", "sessionId": FORK}, *cli_copied(first))
+    append(fork_path, *turn("Forked", session=FORK))
+    fork_hook("UserPromptSubmit", cfg, state, fork_path)
+    fork_hook("Stop", cfg, state, fork_path)
+    branch = saved(calls)
+    assert [event["content"] for event in branch] == ["Forked", "Forked answered"]
+    assert branch[0]["capture"]["parent"] == {
+        "host_conversation_id": SESSION,
+        "event_id": shared_tail["event_id"],
+    }
+
+
+def test_an_answer_another_conversation_requested_is_never_a_forks_own(tmp_path, monkeypatch):
+    """A fork of a fork can hold turns its named source never wrote: they are still copies."""
+    first = turn("First")
+    _path, cfg, state, calls, _run = parent(tmp_path, monkeypatch, first)
+    other = "7d0a4b9e-2f61-4c1a-8e0b-3a5c9d2e1f40"
+    between = [dict(record, uuid=f"between-{n}") for n, record in enumerate(turn("Between"))]
+    fork_path = tmp_path / "fork.jsonl"
+    append(fork_path, DERIVED, *copied(first), *cli_copied(between, source=other))
+    append(fork_path, *turn("Forked", session=FORK))
+    fork_hook("UserPromptSubmit", cfg, state, fork_path)
+    fork_hook("Stop", cfg, state, fork_path)
+    assert saved(calls) == []
+    assert spool(state)["blocked_reason"] == "inherited_history"

@@ -265,16 +265,47 @@ server transcripts and receipts remain. Metadata for new work starts with its
 next observed prompt. These references are client reports, not authorization
 or server-authenticated evidence of a successful tool write.
 
-Forks do not capture. An exact parent event proves ancestry but does not prove
-all company content inherited by the model. In the Claude desktop app, rewinding
-a conversation is a fork: the app continues under a new session id whose
-transcript begins with a `derived-from` record and the parent's copied turns,
-and whose first hook is `UserPromptSubmit`, so the rest of that conversation is
-refused as `unproven_start` (seen 2026-12-19). The briefing hook reports the
-stop to the service, so the agent is told the conversation is not saved rather
-than given its link ([hook-protocol.md](hook-protocol.md)). Codex's `forked_from_id` permanently
-stops the new conversation's capture. Claude can fork without SessionStart or a
-transcript file; a missing file at UserPromptSubmit therefore proves nothing.
+### Forks
+
+A fork saves as a branch of its parent. It uploads only the turns after the
+copied history, and its first event names the parent's last shared event as
+`capture.parent`, so Pensieve shows the parent's history above it without a
+second copy. The hosts make forks in three ways, all handled by
+`capture_fork.py`:
+
+| Host | How the fork is known | Where its own turns begin |
+| --- | --- | --- |
+| Claude desktop app (rewinding or editing an earlier message) | A leading `derived-from` record names the source session | The first record whose `uuid` the parent's transcript never wrote |
+| Claude Code `--fork-session` | No source record: each copied answer carries `requestSessionId`, the conversation that requested it, and the last one names the source | The same |
+| Codex `fork` | `session_meta.forked_from_id`, with `forked_from_ordinal_exclusive` | Its transcript holds no copied history (Codex 0.175.0); everything written before its first hook is skipped |
+
+Until 2026-12-21 every fork was refused, because an exact parent event proves
+ancestry but not which companies the copied window exposed. The window is now
+proven before anything is saved:
+
+- The parent's own spool on this machine is read (read-only). It must have been
+  written by the current exposure parser, not be stopped, and still describe
+  the parent's transcript; the parent's turns written since its last hook (up
+  to 4 MiB) are read again for company use.
+- The fork's copied history is read again with the same parser, and so are the
+  parent's subagents.
+- With no such spool, the helper asks `POST /hooks/fork`
+  ([hook-protocol.md](hook-protocol.md)) for the one company Pensieve recorded
+  for the parent. It is not asked when the spool vouches.
+
+One company in all of that is the fork's company, and a different one later
+stops it as a second company would. No company means the parent was never
+placed: the fork starts fresh, unlinked, and saves from its first new turn once
+it grounds a company. The fork stops, with the notice below, when the parent
+used a different company or was itself stopped (`multiple_contexts`), or when
+neither this machine nor Pensieve can say what the parent used, a copied record
+appears after the fork's own turns began, or the transcript cannot be tied to
+its parent (`inherited_history`). A lookup that times out leaves the fork
+undecided until its next hook. Claude can fork with no `SessionStart` and no
+transcript file at its first prompt; the decision waits for the file.
+
+A conversation that is not a fork and whose start the hooks never saw is still
+refused as `unproven_start`.
 Only a fresh SessionStart can establish a new spool. A bounded initial scan
 refuses pre-existing visible history, even when copied records name a different
 session. Codex's own setup before the first turn is not history: system and
@@ -430,7 +461,7 @@ notice saying why, how to fix it and the `--status` command above:
 | --- | --- |
 | `unproven_start` | The hooks did not see the conversation start, and its newest marker shows sharing on |
 | `unproven_history` | The conversation already held turns when the hooks first read its transcript |
-| `inherited_history` | Codex forked it from another conversation |
+| `inherited_history` | It is a fork or a rewind whose parent's company neither this machine nor Pensieve can establish |
 | `capture_upgrade` | A plugin update changed how company use is detected while the conversation was open |
 | `conversation_stopped` | The service stopped the conversation (a second company or an account change) |
 | `service_hold` | The latest upload was held because the context's service is paused |

@@ -347,7 +347,11 @@ def scan(
             state.pop("revocation_cutovers", None)
             # Skipping prior bytes does not remove them from the model's window.
             # Without an observed history, no company is a safe upload target.
-            parent = fork_source(handle, client, session)
+            try:
+                parent = fork_source(handle, client, session, deadline)
+            except ForkPending:
+                state["fork_pending"] = True
+                return
             if parent is None and not allow_new_file:
                 record_health(root_of(db), client, "unproven_start")
                 discard_conversation(db, state, "unproven_start")
