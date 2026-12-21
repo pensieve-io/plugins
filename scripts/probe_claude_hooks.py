@@ -707,9 +707,7 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                         # its own identity, linked to the source's last shared event.
                         "fork_saved_as_a_branch": [event["kind"] for event in fork_events]
                         == ["user"]
-                        and fork_events[0]["capture"].get("parent", {}).get(
-                            "host_conversation_id"
-                        )
+                        and fork_events[0]["capture"].get("parent", {}).get("host_conversation_id")
                         == session
                         and all(
                             sum(event["kind"] == "user" for event in body["events"]) <= 1
