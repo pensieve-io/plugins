@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import stat
+from contextlib import closing
 from urllib.error import HTTPError
 
 import capture_health
@@ -149,6 +150,25 @@ def test_a_not_saving_notice_is_shown_once_per_conversation_and_reason(
     assert notice.count(". ") <= 2
     append(path, user("Again"), hook_record(), assistant())
     run()
+    assert prompt(run) is None
+
+
+@pytest.mark.parametrize(
+    "stop,reason",
+    [("capture_upgrade", "plugin was updated"), ("inherited_history", "forked from another")],
+)
+def test_a_stop_only_this_machine_knows_of_is_never_silent(tmp_path, monkeypatch, stop, reason):
+    """These stopped saving for good and said nothing: 866 local spools on 2026-12-21."""
+    _path, _cfg, root, _calls, run = setup(tmp_path, monkeypatch)
+    assert prompt(run) is None
+    with closing(capture.connect_state(root, "codex", SESSION)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = capture.load_state(db)
+        capture.discard_conversation(db, state, stop)
+        capture.save_state(db, state)
+        db.commit()
+    notice = prompt(run)
+    assert "not saving this conversation" in notice and reason in notice
     assert prompt(run) is None
 
 

@@ -1561,6 +1561,11 @@ NOTICES = {
     "turns cannot be proven to belong to one company; a new conversation saves again",
     "unproven_history": "the plugin could not verify this conversation's starting history, "
     "so saving stopped; use a new conversation",
+    "inherited_history": "it was forked from another conversation, whose turns it still "
+    "holds and which cannot be proven to belong to one company; a new conversation saves again",
+    "capture_upgrade": "the plugin was updated while it was open and can no longer vouch for "
+    "which companies its earlier turns used; anything saved before that stays saved, and a "
+    "new conversation saves again",
     "multiple_contexts": "it used a second company, so saving stopped to keep the two apart; "
     "anything saved before that stays saved, and a new conversation saves again",
     "conversation_stopped": "Pensieve stopped saving it, for example after a second company "
@@ -1576,6 +1581,14 @@ NOTICES = {
     "automatically",
     "paused": "saving is paused on this machine; `pensieve resume` turns it back on",
 }
+# The stops for good that only this machine knows of, each told once.
+STOP_NOTICES = {
+    "unproven_start",
+    "unproven_history",
+    "inherited_history",
+    "capture_upgrade",
+    "conversation_stopped",
+}
 AWAITING_COMPANY = (
     "it has not used a company yet; once it does, it saves from its first turn if that "
     "company has transcript sharing on"
@@ -1588,11 +1601,8 @@ REFUSED_STATUSES = {"service_hold", "capture_disabled", "forbidden"}
 def notice_reason(db, state: dict, health: dict | None) -> str | None:
     if state.get("capture_stopped"):
         reason = state.get("blocked_reason")
-        return (
-            reason
-            if reason in {"unproven_start", "unproven_history", "conversation_stopped"}
-            else None
-        )
+        # A second company is left out: the service's briefing says that one.
+        return reason if reason in STOP_NOTICES else None
     latest = db.execute(
         "SELECT status FROM delivery ORDER BY last_attempt_at DESC LIMIT 1"
     ).fetchone()

@@ -429,6 +429,9 @@ notice saying why, how to fix it and the `--status` command above:
 | Reason | When |
 | --- | --- |
 | `unproven_start` | The hooks did not see the conversation start, and its newest marker shows sharing on |
+| `unproven_history` | The conversation already held turns when the hooks first read its transcript |
+| `inherited_history` | Codex forked it from another conversation |
+| `capture_upgrade` | A plugin update changed how company use is detected while the conversation was open |
 | `conversation_stopped` | The service stopped the conversation (a second company or an account change) |
 | `service_hold` | The latest upload was held because the context's service is paused |
 | `capture_disabled` | The latest upload was refused because sharing is off |
