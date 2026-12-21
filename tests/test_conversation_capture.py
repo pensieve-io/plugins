@@ -3610,3 +3610,51 @@ def test_a_pasted_image_is_named_where_it_was_pasted(tmp_path, monkeypatch):
         )
     finally:
         db.close()
+
+
+@pytest.mark.parametrize(
+    "scenario", ["empty_failure", "other_provider", "partial_failure", "opaque_alias"]
+)
+def test_only_demonstrable_non_exposure_is_ignored(tmp_path, monkeypatch, scenario):
+    path, _, _, calls, run = setup(tmp_path, monkeypatch)
+    nested = native_call(server="opaque")
+    item = nested["payload"]["item"]
+    if scenario == "empty_failure":
+        item.update(status="failed", result=None)
+    elif scenario == "partial_failure":
+        item.update(status="failed")
+    elif scenario == "other_provider":
+        item["server"] = "codex_apps__github"
+    append(path, user(), hook_record(), nested, assistant())
+    run()
+    assert bool(calls) == (scenario in {"empty_failure", "other_provider"})
+
+
+def test_rescan_after_parser_change_only_saves_new_turns(tmp_path, monkeypatch):
+    path, _, root, calls, run = setup(tmp_path, monkeypatch)
+    append(path, user(), hook_record(), assistant())
+    run()
+    with sqlite3.connect(root / f"codex-{SESSION}.sqlite3") as db:
+        state = json.loads(db.execute("SELECT body FROM state").fetchone()[0])
+        state["context_boundary_version"] -= 1
+        capture.save_state(db, state)
+    calls.clear()
+    append(path, user("Before rescan"), hook_record(), assistant())
+    run()
+    assert not calls
+    append(path, user("After rescan"), hook_record(), assistant("New"))
+    run()
+    assert [e["content"] for e in events(calls)] == ["After rescan", "New"]
+
+
+@pytest.mark.parametrize("client", ["codex", "claude"])
+def test_session_start_can_verify_prior_exchange_without_backfill(tmp_path, monkeypatch, client):
+    path, _, _, calls, run = setup(
+        tmp_path,
+        monkeypatch,
+        client,
+        prior=[user("Prior", client), hook_record(client), assistant("Prior answer", client)],
+    )
+    append(path, user("New", client), hook_record(client), assistant("Answer", client))
+    run()
+    assert [event["content"] for event in events(calls)] == ["New", "Answer"]

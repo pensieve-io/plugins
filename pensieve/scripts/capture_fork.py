@@ -20,7 +20,7 @@ import os
 import sqlite3
 import stat
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 from capture_adapters import normalise, parse_marker
@@ -123,6 +123,8 @@ def complete_lines(handle, deadline: float):
         offset = handle.tell()
         line = handle.readline()
         if not line.endswith(b"\n"):
+            if line:
+                raise ForkPending
             return
         if time.monotonic() >= deadline:
             raise ForkPending
@@ -176,16 +178,21 @@ def claude_prefix(handle, known: dict, session: str, parent: str, deadline: floa
             shared.append(known[record["uuid"]])
         used |= record_contexts(record, "claude", session, parent, adapter)
     if not shared:
-        # Nothing ties this file to the parent's, so no turn in it is proven new.
+        # Claude may have written only the derived-from header so far.
+        if boundary is None:
+            raise ForkPending
         raise ForkRefused("inherited_history")
     return handle.tell() if boundary is None else boundary, shared, used
 
 
-def codex_prefix(handle, session: str, parent: str, deadline: float):
+def codex_prefix(handle, session: str, parent: str, deadline: float, boundary: int):
     """Everything written before this fork's first hook is inherited, never uploaded."""
     handle.seek(0)
     used, adapter = set(), {}
-    for _offset, line in complete_lines(handle, deadline):
+    while handle.tell() < boundary:
+        line = handle.readline()
+        if not line.endswith(b"\n") or time.monotonic() >= deadline:
+            raise ForkPending
         record = json_object(line)
         if record is None:
             raise ForkRefused("inherited_history")
@@ -231,9 +238,10 @@ def vouched(db, client: str, parent: str, deadline: float) -> tuple[dict, set] |
         return None
     used = set(state.get("contexts_used") or [])
     if state.get("capture_stopped"):
-        if state.get("blocked_reason") == "multiple_contexts" or len(used) > 1:
+        if state.get("blocked_reason") != "multiple_contexts":
+            return None
+        if "second_company_ordinal" not in state or len(used) != 2:
             raise ForkRefused("multiple_contexts")
-        return None
     try:
         handle = open_private(Path(state["path"]))
     except OSError:
@@ -289,18 +297,27 @@ def fork_endpoint(upload_endpoint: str) -> str:
 
 
 def inherit_company(
-    endpoint: str, token: str, client: str, session: str, parent: str, timeout: float
+    endpoint: str,
+    token: str,
+    client: str,
+    session: str,
+    parent: str,
+    timeout: float,
+    *,
+    prefix_event: str | None = None,
 ) -> tuple[str, int | None]:
     """Have Pensieve give this fork its parent's one company, and say which it is.
 
     `company` names it, `stopped` means the parent may not be saved anywhere,
     `unknown` that Pensieve holds no record of the parent, and `unanswered` that
-    this service cannot say (an older one, or a refused proof). A timeout or an
-    outage raises `ForkPending`.
+    a scoped installation cannot confirm it. A missing route, expired proof,
+    timeout or outage raises `ForkPending`.
     """
     from context_briefing import request
 
     body = {"client": client, "session_id": session, "parent_id": parent}
+    if prefix_event:
+        body["prefix_event"] = prefix_event
     code, result = request(fork_endpoint(endpoint), token, body, timeout)
     if code == 200 and isinstance(result, dict):
         answer, context = result.get("parent"), result.get("context_id")
@@ -309,7 +326,7 @@ def inherit_company(
         if answer in {"stopped", "unknown"}:
             return answer, None
         raise ForkPending
-    if code in {204, 401, 403, 404}:
+    if code == 204:
         return "unanswered", None
     raise ForkPending
 
@@ -325,6 +342,7 @@ def prove_fork(
     endpoint: str,
     token: str | None,
     deadline: float,
+    boundary: int,
 ) -> dict:
     """What the fork inherits: where its own turns begin, its company and its branch point.
 
@@ -338,7 +356,7 @@ def prove_fork(
         spool = parent_spool(root, client, parent)
     except sqlite3.DatabaseError:
         raise ForkPending from None
-    with closing(spool) if spool is not None else closing(sqlite3.connect(":memory:")) as db:
+    with closing(spool) if spool is not None else nullcontext() as db:
         try:
             local = vouched(db, client, parent, deadline) if spool is not None else None
         except sqlite3.OperationalError:
@@ -355,41 +373,66 @@ def prove_fork(
                 except OSError:
                     continue
             else:
-                raise ForkRefused("inherited_history")
+                raise ForkPending
             offset, shared, used = claude_prefix(handle, known, session, parent, deadline)
         else:
             shared = []
-            offset, used = codex_prefix(handle, session, parent, deadline)
+            offset, used = codex_prefix(handle, session, parent, deadline, boundary)
+        link = branch_point(db, client, parent, shared, header) if local else None
+        prefix_event = None
         if local:
-            used |= local[1]
-        remaining = deadline - time.monotonic()
-        if local or token is None:
-            # The parent's own record on this machine needs no second opinion.
-            answer, company = "unanswered", None
-        elif remaining <= 0.2:
-            raise ForkPending
-        else:
-            answer, company = inherit_company(
-                endpoint, token, client, session, parent, min(LOOKUP_TIMEOUT_SECONDS, remaining / 2)
-            )
-        if answer == "stopped":
-            raise ForkRefused("multiple_contexts")
-        if company is not None:
-            used.add(company)
-        if local is None and company is None:
-            # Neither this machine nor Pensieve can say what the parent used.
-            raise ForkRefused("inherited_history")
+            state, companies = local
+            if state.get("capture_stopped"):
+                # Only a recorded switch strictly after all the copied records
+                # can be excluded. A subagent switch has no such ordering.
+                first = state["contexts_used"][0]
+                if not link or link["scope"][1] != first or used - {first}:
+                    raise ForkRefused("multiple_contexts")
+                # branch_point requires the exact native ordinal on Codex.
+                end = (
+                    max(shared)
+                    if client == "claude"
+                    else header["forked_from_ordinal_exclusive"] - 1
+                )
+                if end >= state["second_company_ordinal"]:
+                    raise ForkRefused("multiple_contexts")
+                used.add(first)
+                prefix_event = link["reference"]["event_id"]
+            else:
+                used |= companies
         if len(used) > 1:
             raise ForkRefused("multiple_contexts")
-        try:
-            link = branch_point(db, client, parent, shared, header) if local else None
-        except sqlite3.DatabaseError:
-            link = None
+        # The local proof establishes exposure. The service still has to
+        # register the child, even if it never makes a company tool call.
+        if token and (used or not local):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.2:
+                raise ForkPending
+            answer, company = inherit_company(
+                endpoint,
+                token,
+                client,
+                session,
+                parent,
+                min(LOOKUP_TIMEOUT_SECONDS, remaining / 2),
+                prefix_event=prefix_event,
+            )
+            if answer == "stopped":
+                raise ForkRefused("multiple_contexts")
+            if answer == "unanswered":
+                raise ForkPending
+            if company is not None:
+                used.add(company)
+            elif not local or prefix_event:
+                raise ForkPending
+        elif not local or prefix_event:
+            raise ForkPending
+        if len(used) > 1:
+            raise ForkRefused("multiple_contexts")
     return {
         "offset": offset,
         "contexts": sorted(used),
         "fork_parent": link,
         "parent_path": local[0]["path"] if local else str(path.with_name(parent + ".jsonl")),
         "subagent_offsets": (local[0].get("subagent_offsets") or {}) if local else {},
-        "vouched": local is not None,
     }

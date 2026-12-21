@@ -205,6 +205,67 @@ def has_prior_history(handle, size: int, client: str, session: str) -> bool:
     return False
 
 
+def verify_history(handle, state, client, session, size, deadline, *, startup):
+    """Re-read a complete native history for exposure only. Never queue old text.
+
+    A transcript that starts mid-answer, changes account, or substitutes a
+    compacted window cannot establish a safe starting point. Save progress in
+    the same private transaction as the rest of the scan.
+    """
+    handle.seek(state.get("review_offset", 0))
+    if handle.tell() > size:
+        raise ForkRefused("unproven_start")
+    review = state.setdefault("review", {"adapter": {}, "started": False})
+    contexts = state.setdefault("contexts_used", [])
+    limit = handle.tell() + MAX_SCAN_BYTES
+    while handle.tell() < size:
+        if time.monotonic() >= deadline or handle.tell() >= limit:
+            raise ForkPending
+        line = handle.readline(MAX_RECORD_BYTES + 1)
+        if len(line) > MAX_RECORD_BYTES:
+            raise ForkRefused("unproven_history")
+        if not line.endswith(b"\n"):
+            raise ForkPending
+        record = json_object(line)
+        if (
+            not record
+            or record.get("type") in {"compacted", "derived-from"}
+            or record.get("isCompactSummary")
+            or record.get("subtype") == "compact_boundary"
+            or record.get("sessionId") not in (None, session)
+            or record.get("requestSessionId") not in (None, session)
+        ):
+            raise ForkRefused("unproven_history")
+        for item in normalise(record, client, session, review["adapter"]):
+            kind = item["kind"]
+            if kind == "user":
+                review["started"] = True
+            elif not review["started"] or kind == "unknown_boundary":
+                raise ForkRefused("unproven_history" if startup else "unproven_start")
+            elif kind == "assistant":
+                review["answered"] = True
+            context = item.get("context_id")
+            if kind == "attribution":
+                marker = item["marker"]
+                if review.setdefault("owner", marker["user_id"]) != marker["user_id"]:
+                    raise ForkRefused("conversation_stopped")
+                context = marker["context_id"]
+            if context is not None and context not in contexts:
+                contexts.append(context)
+            if len(contexts) > 1:
+                raise ForkRefused("multiple_contexts")
+        state["review_offset"] = handle.tell()
+    # On a purportedly fresh start, an isolated user-role item could
+    # just be injected setup. Require evidence of an actual exchange.
+    if not review["started"] or (startup and not review.get("answered")):
+        raise ForkRefused("unproven_history")
+    if review.get("owner"):
+        state["review_owner"] = review["owner"]
+    state["adapter"] = review["adapter"]
+    state.pop("review")
+    return handle.tell()
+
+
 def scan(
     db,
     state,
@@ -242,44 +303,44 @@ def scan(
             path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         )
     except FileNotFoundError:
-        if allow_new_file and state["offset"] is None:
-            # Only a proven fresh SessionStart may establish an absent-file
-            # baseline. A fork can first appear at UserPromptSubmit with no file,
-            # even though its model already holds the parent's conversation.
+        if state.get("awaiting_source_creation"):
+            return
+        if state["offset"] is not None:
+            raise
+        if not allow_new_file:
+            state["fork_pending"] = True
+        else:
             state.update(
                 offset=0,
-                path=str(path),
                 awaiting_source_creation=True,
+                path=str(path),
                 profile_keys=fingerprints,
                 observed_revocations=revocations,
             )
-            return
-        if state["offset"] is None:
-            # A fork's first hook can come before its host writes the file that
-            # names its parent. Decide once it exists.
-            state["fork_pending"] = True
-            return
-        raise
+        return
     with os.fdopen(fd, "rb") as handle:
         details = os.fstat(handle.fileno())
         if not stat.S_ISREG(details.st_mode):
             raise ValueError("host transcript must be a regular file")
         header = handle.readline(MAX_RECORD_BYTES)
-        if client == "codex":
-            if not header and allow_new_file and state["offset"] is None:
-                # Native startup can expose an empty file before session_meta.
-                # Validate its identity on the next scan, before retaining bytes.
+        if not header and (state["offset"] is None or state.get("awaiting_source_creation")):
+            if allow_new_file or state.get("awaiting_source_creation"):
                 state.update(
                     offset=0,
-                    file_id=[details.st_dev, details.st_ino],
+                    awaiting_source_creation=True,
                     path=str(path),
+                    file_id=[details.st_dev, details.st_ino],
                     profile_keys=fingerprints,
                     observed_revocations=revocations,
                 )
-                return
-            if not header and state["offset"] is None:
+            else:
+                state["fork_pending"] = True
+            return
+        if state["offset"] is None or state.get("awaiting_source_creation"):
+            if header and len(header) < MAX_RECORD_BYTES and not header.endswith(b"\n"):
                 state["fork_pending"] = True
                 return
+        if client == "codex":
             try:
                 metadata = json.loads(header)
             except ValueError:
@@ -290,15 +351,20 @@ def scan(
             ):
                 raise ValueError("Codex transcript belongs to a different conversation")
         file_id = [details.st_dev, details.st_ino]
-        if state.get("awaiting_source_creation") and state.get("path") == str(path):
-            state.pop("awaiting_source_creation")
-            state["file_id"] = file_id
+        fresh_file = state.get("awaiting_source_creation") and state.get("path") == str(path)
+        if fresh_file:
+            state["offset"] = None
+        if state["offset"] is None and (state.get("fork_pending") or state.get("recheck")):
+            if state.get("file_id") and (
+                state["file_id"][1] != file_id[1] or state.get("path") != str(path)
+            ):
+                raise ValueError("transcript changed during verification")
         changed = [
             scope
             for scope, epoch in revocations.items()
             if state.get("observed_revocations", {}).get(scope) != epoch
         ]
-        if changed and state["offset"] is not None:
+        if changed and (state["offset"] is not None or previous is not None):
             cutover = {
                 "offset": details.st_size,
                 "scopes": changed,
@@ -319,7 +385,7 @@ def scan(
             if scope and scope_revoked(cutover, scope[0], scope[1]):
                 block(db, state, "credential_removed")
         state["observed_revocations"] = revocations
-        if state.pop("resume_fence", False) and state["offset"] is not None:
+        if state.pop("resume_fence", False):
             # The member resumed this conversation. What was written while it was
             # paused is still read, since a company named there counts, but none
             # of it is kept, and the next prompt needs a marker of its own.
@@ -329,7 +395,7 @@ def scan(
             block(db, state, "conversation_paused")
         # A start proven before any credential (a cloud session not yet paired)
         # holds nothing a first credential could wrongly inherit.
-        if state["offset"] is not None and previous not in (None, {}) and previous != fingerprints:
+        if previous not in (None, {}) and previous != fingerprints:
             # Only changed credentials start a new capture interval. Keep scanning
             # unread work for unaffected scopes, including across bounded scans.
             state.setdefault("profile_cutovers", []).append(
@@ -343,31 +409,13 @@ def scan(
                 block(db, state, "credential_changed")
         state["profile_keys"] = fingerprints
         if state["offset"] is None:
-            state.pop("profile_cutovers", None)
-            state.pop("revocation_cutovers", None)
-            # Skipping prior bytes does not remove them from the model's window.
-            # Without an observed history, no company is a safe upload target.
+            state.update(file_id=file_id, path=str(path), history_checked=True)
             try:
                 parent = fork_source(handle, client, session, deadline)
-            except ForkPending:
-                state["fork_pending"] = True
-                return
-            if parent is None and not allow_new_file:
-                record_health(root_of(db), client, "unproven_start")
-                discard_conversation(db, state, "unproven_start")
-                return
-            if parent is None:
-                if has_prior_history(handle, details.st_size, client, session):
-                    discard_conversation(db, state, "unproven_history")
-                    return
-                handle.seek(max(0, details.st_size - MAX_RECORD_BYTES))
-                tail = handle.read(MAX_RECORD_BYTES)
-                final_newline = tail.rfind(b"\n")
-                baseline = max(0, details.st_size - MAX_RECORD_BYTES) + final_newline + 1
-            else:
-                # A fork saves as a branch of its parent once that parent's
-                # company is proven; its copied history is never read as new.
-                try:
+                if parent:
+                    # A retry may see the entire first turn. Freeze what was
+                    # inherited at the first observation, before any lookup.
+                    state.setdefault("fork_boundary", details.st_size)
                     baseline = adopt_fork(
                         db,
                         state,
@@ -380,13 +428,44 @@ def scan(
                         proof_config,
                         deadline,
                     )
-                except ForkPending:
-                    state["fork_pending"] = True
-                    return
-                except ForkRefused as refused:
-                    discard_conversation(db, state, refused.reason)
-                    return
-            state.pop("fork_pending", None)
+                    if state.get("recheck"):
+                        # Revalidating an old fork never authorises a backfill.
+                        state.setdefault("revocation_cutovers", []).append(
+                            {"offset": details.st_size, "scopes": ["*"]}
+                        )
+                        state.pop("fork_parent", None)
+                elif fresh_file and not state.get("recheck"):
+                    baseline = 0
+                elif not has_prior_history(handle, details.st_size, client, session):
+                    baseline = details.st_size
+                else:
+                    baseline = verify_history(
+                        handle,
+                        state,
+                        client,
+                        session,
+                        details.st_size,
+                        deadline,
+                        startup=allow_new_file and not state.get("recheck"),
+                    )
+            except ForkPending:
+                state["fork_pending"] = True
+                return
+            except ForkRefused as refused:
+                state.pop("fork_pending", None)
+                state.pop("recheck", None)
+                if refused.reason == "unproven_start":
+                    record_health(root_of(db), client, "unproven_start")
+                discard_conversation(db, state, refused.reason)
+                return
+            for key in (
+                "fork_pending",
+                "fork_boundary",
+                "awaiting_source_creation",
+                "recheck",
+                "review_offset",
+            ):
+                state.pop(key, None)
             state.update(
                 offset=baseline,
                 file_id=file_id,
@@ -395,9 +474,8 @@ def scan(
                 tail=None,
                 capture_turn_id=None,
             )
-            if parent is None:
+            if parent is None and not fresh_file:
                 return
-            handle.seek(baseline)
         # The inode on this path is the file's identity. A volume's device number
         # changes when the machine restarts, which replaces nothing.
         if (
@@ -503,6 +581,11 @@ def scan(
                     # in this file identifies it.
                     ordinal = record.get("ordinal") if client == "codex" else offset
                     if type(ordinal) is int and ordinal >= 0:
+                        if (
+                            not previous_state.get("capture_stopped")
+                            and state.get("blocked_reason") == "multiple_contexts"
+                        ):
+                            state.setdefault("second_company_ordinal", ordinal)
                         # Several visible blocks may share a native record;
                         # its last retained event is the exact fork endpoint.
                         row = db.execute(
@@ -555,27 +638,34 @@ def adopt_fork(
         endpoint=endpoint or "",
         token=token,
         deadline=deadline,
+        boundary=state["fork_boundary"],
     )
     for context in proof["contexts"]:
         record_context_use(db, state, context)
+    if state.get("capture_stopped"):
+        raise ForkRefused("multiple_contexts")
+    if proof["fork_parent"]:
+        state["review_owner"] = proof["fork_parent"]["scope"][0]
     if client == "claude":
         # The parent's subagents returned their results to the window too. Its
         # spool read them up to its last hook; without one, all are read here.
-        state["subagent_offsets"] = dict(proof["subagent_offsets"])
-        observed = observe_subagents(db, state, Path(proof["parent_path"]), parent, deadline)
-        state["subagent_offsets"] = {}
+        offsets = state.setdefault("parent_offsets", dict(proof["subagent_offsets"]))
+        observed = observe_subagents(
+            db, state, Path(proof["parent_path"]), parent, deadline, offsets=offsets
+        )
         if state.get("capture_stopped"):
             raise ForkRefused("multiple_contexts")
         if not observed:
-            if proof["vouched"]:
-                raise ForkPending
-            raise ForkRefused("inherited_history")
+            raise ForkPending
+        state.pop("parent_offsets", None)
     state["inherited_contexts"] = list(state.get("contexts_used", []))
     state["fork_parent"] = proof["fork_parent"]
     return proof["offset"]
 
 
-def observe_subagents(db, state, path: Path, session: str, deadline: float) -> bool:
+def observe_subagents(
+    db, state, path: Path, session: str, deadline: float, *, offsets=None
+) -> bool:
     """Count company calls made inside this Claude conversation's subagents.
 
     Their transcripts sit beside the conversation's and are never captured, but
@@ -585,7 +675,8 @@ def observe_subagents(db, state, path: Path, session: str, deadline: float) -> b
     Returns False when the budget or deadline ends the read early, so nothing
     uploads past an unread call.
     """
-    offsets = state.setdefault("subagent_offsets", {})
+    if offsets is None:
+        offsets = state.setdefault("subagent_offsets", {})
     budget = MAX_SCAN_BYTES
     for transcript in sorted(path.with_suffix("").glob("subagents/agent-*.jsonl")):
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -814,7 +905,7 @@ def settle_marker(db, state, client, session, configured, endpoint, config, dead
     """Ask Pensieve for the marker a turn is waiting on.
 
     A turn whose briefing failed (`unmarked`) asks for the marker it missed. A
-    Claude turn held for its first company asks once it has ended having used
+    turn held for its first company asks once it has ended having used
     exactly one, so a one-prompt chat saves without another prompt. Only
     Pensieve confirms the destination, member and enabled sharing generation;
     without an answer the turn waits, unsent, for the conversation's next hook.
@@ -825,14 +916,16 @@ def settle_marker(db, state, client, session, configured, endpoint, config, dead
     held = phase == "holding"
     if held:
         at = aware_time(state.get("turn_occurred_at"))
-        if client != "claude" or at is None or datetime.now(timezone.utc) - at > HELD_MAX_AGE:
+        if at is None or datetime.now(timezone.utc) - at > HELD_MAX_AGE:
             return
         scope = state.get("scope")
         if not scope or scope[1] is not None:
             return
         # The first or second company may appear only in a child transcript.
         # Finish observing its calls before asking where the parent may save.
-        if not observe_subagents(db, state, Path(state["path"]), session, deadline):
+        if client == "claude" and not observe_subagents(
+            db, state, Path(state["path"]), session, deadline
+        ):
             return
         if len(state.get("contexts_used", [])) != 1:
             return
@@ -1106,6 +1199,7 @@ def capture_session(
     allow_new_file=False,
     recover=False,
     proof_config=None,
+    turn_ended=False,
 ):
     """Resume one known spool, preserving its original ownership and identities.
 
@@ -1123,18 +1217,27 @@ def capture_session(
         db.execute("BEGIN IMMEDIATE")
         state = load_state(db)
         if (
-            not state.get("capture_stopped")
-            and state["offset"] is None
-            and not state.get("path")
-            and not allow_new_file
-            and not isinstance(path, str)
-            and not (recover and state.get("fork_pending"))
+            not recover
+            and isinstance(path, str)
+            and state.get("capture_stopped")
+            and state.get("blocked_reason")
+            in {"capture_upgrade", "unproven_start", "unproven_history", "inherited_history"}
+            and not state.get("history_checked")
         ):
-            # With a transcript to read, the scan decides: a fork whose parent
-            # is proven saves as a branch, and anything else stops there.
-            if not recover:
-                record_health(state_root, client, "unproven_start")
-            discard_conversation(db, state, "unproven_start")
+            # A prior release may have refused the whole conversation. No
+            # previously skipped turn can be uploaded during recovery.
+            state.update(
+                capture_stopped=False, offset=None, recheck=True, adapter={}, subagent_offsets={}
+            )
+        if recover and state.get("fork_pending"):
+            return None  # Only this conversation's own hook has the installation proof.
+        if not isinstance(path, str) and state["offset"] is None and not recover:
+            state["fork_pending"] = True
+        # A pause may precede even the creation of this fork's file. Preserve
+        # the boundary until a scan can read it, including across retries.
+        pause_mark = state_root / f"{client}-{session}.paused"
+        if pause_mark.exists():
+            state["resume_fence"] = True
         if state.get("capture_stopped") or state.get("conversation_paused"):
             # Stopped, or paused by its member: nothing more is read. Turns
             # queued before a pause were saved with their consent and still
@@ -1161,10 +1264,10 @@ def capture_session(
         def settle(*, at_eof=False):
             if (
                 at_eof
-                and client == "claude"
                 and state.get("phase") == "holding"
                 and not state.get("turn_closed")
-                and not state.get("adapter", {}).get("claude_end_turn")
+                and not (client == "claude" and state.get("adapter", {}).get("claude_end_turn"))
+                and not (client == "codex" and turn_ended)
             ):
                 # Another hook can catch a live turn between native writes.
                 # Its current end of file does not prove the turn ended.
@@ -1210,6 +1313,8 @@ def capture_session(
                 source_error = exc
         save_state(db, state)
         db.commit()
+        if not state.get("resume_fence") and source_error is None:
+            pause_mark.unlink(missing_ok=True)
         flush(db, configured, client, session, endpoint, deadline)
     return source_error
 
@@ -1363,6 +1468,7 @@ def run_hook(
         deadline - (0.6 if ordinary else 0),
         allow_new_file=fresh,
         proof_config=config,
+        turn_ended=event in {"Stop", "SessionEnd"},
     )
     notice = None
     # A failed scan prints nothing, so its notice waits for a prompt that can show it.
@@ -1434,6 +1540,7 @@ def set_conversation_saving(
                 state_root,
                 endpoint,
                 deadline - 0.6,
+                proof_config=config,
             )
         except (OSError, ValueError, sqlite3.DatabaseError):
             pass  # The change itself must not depend on this read.
@@ -1486,6 +1593,8 @@ def not_saved(payload: dict, client: str, session: str, spool: dict, held: bool)
 
     if held:
         return "saving is paused on this machine"
+    if spool.get("pending_verification"):
+        return "the plugin is verifying this conversation’s history"
     if spool.get("stopped"):
         return NOTICES.get(spool.get("blocked_reason"), "Pensieve stopped saving it earlier")
     found = latest_attribution(payload.get("transcript_path"), client, session)
@@ -1638,6 +1747,8 @@ def paused_hook(payload: dict, client: str, session: str, state_root: Path) -> d
     attempted; the not-saving notice reads only the newest capture marker.
     """
     observe_credentials(state_root, client, {})
+    # No spool or transcript access is needed while paused.
+    (state_root / f"{client}-{session}.paused").touch(mode=0o600)
     notice = None
     if payload["hook_event_name"] == "UserPromptSubmit":
         try:
@@ -1792,7 +1903,7 @@ def saving_status(root: Path, client: str, session: str) -> dict:
     return result
 
 
-def spool_status(root: Path, client: str, session: str) -> dict:
+def spool_status(root: Path, client: str, session: str, *, owner: str | None = None) -> dict:
     """Inspect a known private spool without creating it or reading event bodies."""
     path = root / f"{client}-{session}.sqlite3"
     try:
@@ -1826,6 +1937,27 @@ def spool_status(root: Path, client: str, session: str) -> dict:
             )
         if isinstance(state, dict) and state.get("conversation_paused"):
             result["conversation_paused"] = True
+        if state.get("fork_pending") or state.get("recheck"):
+            result["pending_verification"] = True
+        if (
+            owner
+            and state.get("phase") == "capturing"
+            and not result.get("pending_verification")
+            and state.get("context_boundary_version") == CONTEXT_BOUNDARY_VERSION
+        ):
+            current = db.execute(
+                """SELECT s.context,d.status,d.last_saved_at FROM segments s
+                   LEFT JOIN delivery d ON d.segment=s.id
+                   WHERE s.id=? AND s.owner=? AND s.retired=0""",
+                (state.get("segment"), owner),
+            ).fetchone()
+            if current and current["status"] in (None, "accepted"):
+                result["report"] = {
+                    "capture_state": "saved" if current["last_saved_at"] else "active",
+                    "capture_company": current["context"],
+                }
+        if owner:
+            return result  # Briefing needs no delivery history or queue counts.
         rows = db.execute(
             """SELECT s.context,d.status,d.last_attempt_at,d.last_saved_at,
                       (SELECT count(*) FROM events e WHERE e.segment=s.id) AS queued_events

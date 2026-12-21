@@ -398,3 +398,27 @@ def test_a_cloud_session_saves_the_turn_whose_pensieve_call_paired_it(tmp_path, 
     else:
         # Locally a start no credential observed stays unproven, as before.
         assert calls == []
+
+
+def test_codex_one_prompt_confirms_its_first_company_at_stop(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from test_conversation_capture import codex_lifecycle, native_call
+
+    path, _, _, calls, run = setup(tmp_path, monkeypatch)
+    proof(tmp_path, "codex")
+    asked = answering(monkeypatch, given(marker(turn=GENERATION)))
+    prompt_record = dict(user(), timestamp=datetime.now(timezone.utc).isoformat())
+    append(
+        path,
+        codex_lifecycle("task_started", GENERATION),
+        prompt_record,
+        hook_record(turn=GENERATION, context=None, generation=None),
+        native_call(context=497, turn=GENERATION),
+        assistant(),
+    )
+    run("UserPromptSubmit")
+    assert not asked and not calls
+    run("Stop")
+    assert [a["turn_id"] for a in asked] == [GENERATION]
+    assert [e["kind"] for e in events(calls)] == ["user", "assistant"]

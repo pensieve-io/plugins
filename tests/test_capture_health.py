@@ -227,7 +227,8 @@ def test_a_conversation_already_saved_needs_no_notice(tmp_path, monkeypatch):
 def test_an_unproven_start_is_noticed_only_when_sharing_is_on(tmp_path, monkeypatch, generation):
     path = tmp_path / "transcript.jsonl"
     append(path, {"type": "session_meta", "payload": {"id": SESSION}})
-    append(path, user(), hook_record(generation=generation), assistant())
+    # Truncated history starts with an answer and has no verifiable first prompt.
+    append(path, assistant(), user(), hook_record(generation=generation), assistant())
     cfg = config(tmp_path)
     root = tmp_path / "spool"
     monkeypatch.setattr(capture, "upload", lambda *a: ACCEPTED)

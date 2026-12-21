@@ -85,6 +85,10 @@ class ModelStub(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         body = json.loads(raw)
+        if self.path == "/hooks/fork":
+            assert self.headers.get("Authorization") == "Bearer " + CAPTURE_KEY
+            self.reply_json({"parent": "company", "context_id": 497})
+            return
         if self.path == "/hooks/briefing":
             assert self.headers.get("Authorization") == "Bearer " + CAPTURE_KEY
             self.briefing_requests.append(body)

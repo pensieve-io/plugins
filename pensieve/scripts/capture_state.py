@@ -232,14 +232,15 @@ def discard_conversation(db, state: dict, reason: str) -> None:
 
 
 def migrate_state(db, state: dict) -> None:
-    """Fence a spool whose history was consumed with older exposure detection.
-
-    Older helpers did not observe every company exposure, so their pending bytes
-    are never treated as verified by the new parser and the conversation never resumes.
-    """
-    if state.get("context_boundary_version") != CONTEXT_BOUNDARY_VERSION:
-        discard_conversation(db, state, "capture_upgrade")
-        state.update(context_boundary_version=CONTEXT_BOUNDARY_VERSION, adapter={})
+    """Discard stale queued bytes, then verify exposure before future prompts."""
+    if state.get("context_boundary_version") == CONTEXT_BOUNDARY_VERSION:
+        return
+    stopped = state.get("capture_stopped")
+    reason = state.get("blocked_reason")
+    discard_conversation(db, state, reason if stopped else "capture_upgrade")
+    state.update(context_boundary_version=CONTEXT_BOUNDARY_VERSION, adapter={})
+    if not stopped:
+        state.update(capture_stopped=False, offset=None, recheck=True, subagent_offsets={})
 
 
 def scope_revoked(cutover, owner, context):
@@ -318,6 +319,9 @@ def apply_item(
     marker = item.get("marker") if item["kind"] == "attribution" else None
     if marker:
         owner, context = marker["user_id"], marker["context_id"]
+        if state.get("review_owner", owner) != owner:
+            discard_conversation(db, state, "conversation_stopped")
+            return
         generation = marker["capture_generation"]
         if context is not None:
             # A briefing is company exposure even without transcript consent or

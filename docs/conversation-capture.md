@@ -181,11 +181,12 @@ Held turns are discarded, never saved, when:
 A turn with no marker of its own is still never held or backfilled; one that
 Pensieve later gave the marker its briefing missed has one. Nothing
 leaves the machine before a destination and an enabled consent generation
-exist, and the server checks both again on upload. When a Claude turn ends
-having used exactly one company (its subagents included), the capture hook asks
-`/hooks/marker` for that destination at once, so a one-prompt chat saves without
-a follow-up. If Pensieve cannot be reached, the conversation's next hook asks
-again. Codex's held turns still upload at the next prompt.
+exist, and the server checks both again on upload. At turn end both Claude and Codex ask
+`/hooks/marker` to confirm the first company if exactly one was observed.
+Claude checks subagents first. Codex uses the original turn ID and can ask
+at Stop even before task completion reaches the file. A one-prompt chat
+therefore need not wait for another user prompt. The next hook retries when
+the service cannot confirm the destination.
 
 ### One context per conversation
 
@@ -218,15 +219,16 @@ the next lifecycle event instead of appending unverified turns to an upload
 whose subagent observation has already completed.
 Authenticated briefing contexts persist across account and consent changes;
 turning sharing off does not remove a briefing from the model's working memory.
-The local guard is conservative: an attempt to call another company may stop
-saving even if the server later rejects that call. It does not duplicate server
-validation, infer safety from arbitrary error text, or identify a provider for
-tool redirection. Local boundary version 4 covers Action, Goal, conversation and
-turn links, plus node writes, suggestions and permission tools on renamed
-servers. Older spools may have missed a company switch. The helper discards
-their pending content and stops saving those conversations. Start a new
-conversation after upgrading. Previously accepted history is retained.
-This local boundary version does not change wire protocol 2.
+A Codex native failure without a result or error carries no company content.
+A managed connector explicitly identifying another provider is separate too.
+A partial result, error text or opaque server alias cannot establish that.
+The local guard therefore still counts ambiguous calls, including attempts
+through a renamed Pensieve server.
+
+When the exposure parser changes, unverifiable pending bytes are discarded.
+The helper checks prior records with the current parser before saving new
+turns. Previously accepted history stays in Pensieve. The local boundary
+version is independent of wire protocol 2.
 When a second company appears, saving stops for the rest of the host conversation.
 The current turn's unsent events are withdrawn and later markers cannot restart
 saving, even for the first company, because both companies remain in the model's
@@ -289,30 +291,35 @@ proven before anything is saved:
   to 4 MiB) are read again for company use.
 - The fork's copied history is read again with the same parser, and so are the
   parent's subagents.
-- With no such spool, the helper asks `POST /hooks/fork`
-  ([hook-protocol.md](hook-protocol.md)) for the one company Pensieve recorded
-  for the parent. It is not asked when the spool vouches.
+- With installation proof, the helper registers a placed fork at
+  [`POST /hooks/fork`](hook-protocol.md) even with local evidence. Otherwise
+  the service could keep returning a marker with no destination. The service
+  can confirm the company when the local spool is gone. Without a retained
+  anchor the new turns stand alone.
 
-One company in all of that is the fork's company, and a different one later
-stops it as a second company would. No company means the parent was never
-placed: the fork starts fresh, unlinked, and saves from its first new turn once
-it grounds a company. The fork stops, with the notice below, when the parent
-used a different company or was itself stopped (`multiple_contexts`), or when
-neither this machine nor Pensieve can say what the parent used, a copied record
-appears after the fork's own turns began, or the transcript cannot be tied to
-its parent (`inherited_history`). A lookup that times out leaves the fork
-undecided until its next hook. Claude can fork with no `SessionStart` and no
-transcript file at its first prompt; the decision waits for the file.
+A switch on the parent **after** the last copied event need not stop the
+child. The plugin requires an ordered switch, a matching local anchor and a
+compatible copied window. It sends that exact event ID for confirmation by
+the service under the same account. An unordered subagent switch cannot
+establish such a boundary. A second company in the inherited window or new
+turns still stops saving.
 
-A conversation that is not a fork and whose start the hooks never saw is still
-refused as `unproven_start`.
-Only a fresh SessionStart can establish a new spool. A bounded initial scan
-refuses pre-existing visible history, even when copied records name a different
-session. Codex's own setup before the first turn is not history: system and
-developer items, and user-role context it labels as injected by source (AGENTS.md,
-the environment, an open page). Content labelled as typed (`user.*`) or not
-labelled at all is. Resumes continue only from already tracked spools. A fresh chat is the
-way to start saving again; skipping old transcript bytes is insufficient.
+A missing file, partial header, unavailable service or incomplete subagent
+scan leaves verification pending. A later hook resumes subagent observation.
+Codex remembers the original file boundary across lookup retries. Claude
+checks copied record identities and refuses a copy after the first new turn.
+A pause is remembered even before there is a spool. At resume, earlier
+records still count for company exposure but cannot be queued or uploaded.
+
+### Joining or resuming an existing conversation
+
+An empty verified history can start immediately. A late installation, parser
+upgrade or previously refused start can verify a native log in bounded passes
+without uploading any prior text. The review retains company use, marker owner
+and parser progress. A missing opening prompt, compacted history without proof,
+a different account or mixed companies prevent resumption. A fresh marked
+prompt after verification is required. Interruptions, revocations, and
+unverifiable old queued data never grant permission to backfill.
 
 Stored predecessor references remain readable within the same author, client,
 context and consent generation. In-place Codex rollback breaks the local chain.
@@ -459,10 +466,10 @@ notice saying why, how to fix it and the `--status` command above:
 
 | Reason | When |
 | --- | --- |
-| `unproven_start` | The hooks did not see the conversation start, and its newest marker shows sharing on |
-| `unproven_history` | The conversation already held turns when the hooks first read its transcript |
-| `inherited_history` | It is a fork or a rewind whose parent's company neither this machine nor Pensieve can establish |
-| `capture_upgrade` | A plugin update changed how company use is detected while the conversation was open |
+| `unproven_start` | The start cannot be verified, and the latest marker shows sharing on |
+| `unproven_history` | The earlier history cannot be verified |
+| `inherited_history` | The inherited records conflict with the fork boundary or cannot be verified |
+| `capture_upgrade` | An earlier version stopped capture on upgrade. The next scan can recheck this history |
 | `conversation_stopped` | The service stopped the conversation (a second company or an account change) |
 | `service_hold` | The latest upload was held because the context's service is paused |
 | `capture_disabled` | The latest upload was refused because sharing is off |
@@ -574,8 +581,8 @@ transcript position it next reads, so no turn written while paused is ever
 attributed, spooled or uploaded, even after resume. The fence is placed when a
 hook first runs after resume, so the turn in progress then is fenced too;
 saving restarts with a later prompt carrying its own fresh marker. A
-conversation started while paused never saves, like any whose start the hooks
-did not see. Briefings and branch recall still load, and the anchor hook sends
+conversation started while paused can save new prompts only after the
+plugin verifies its history and excludes the paused interval. Briefings and branch recall still load, and the anchor hook sends
 and queues nothing.
 
 Work spooled before the pause, whether queued turns or pending anchors, is held
@@ -633,6 +640,6 @@ authorise a helper. Cloud runtimes are not supported by this macOS-only sharing 
 ## Protocol 2 cutover
 
 Protocol 2 requires this helper. Version 1 and absent upload headers are refused.
-On helper upgrade, pre-boundary spools are discarded and cannot resume: start a
-new conversation to save again. Previously accepted server transcripts remain.
+An exposure parser upgrade discards unverified queued bytes. After a
+successful local review only future turns can save. Accepted turns stay saved.
 A helper installed before the coordinated server deploy waits for protocol 2.

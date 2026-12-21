@@ -490,7 +490,9 @@ def test_an_older_service_is_asked_again_without_the_fields_it_refuses(setup, mo
         }
 
     monkeypatch.setattr(briefing, "request", request)
-    monkeypatch.setattr(briefing, "stopped_capture", lambda *_a: "unproven_start")
+    monkeypatch.setattr(
+        briefing, "capture_report", lambda *_a: {"capture_stopped": "unproven_start"}
+    )
     event = dict(payload("SessionStart"), source="startup")
     result = briefing.run_hook(event, "codex", path)
     assert result["hookSpecificOutput"]["additionalContext"] == "primer"
@@ -856,3 +858,25 @@ def test_the_scripts_read_no_switch_that_could_stand_a_hook_down():
     assert "getenv" not in source and "EVAL_" not in source
     # The member's settings file holds exactly one key, which is not about binding.
     assert set(re.findall(r"""value\.get\("([a-z_]+)", True\)""", source)) == {"auto_approve_reads"}
+
+
+def test_only_the_current_owners_verified_capture_reports_saving(tmp_path, monkeypatch):
+    import test_conversation_capture as tc
+
+    path, _, root, _, run = tc.setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(root))
+
+    def report(owner=OWNER):
+        return briefing.capture_report("codex", SESSION, owner)
+
+    assert report() == {"capture_state": "unconfirmed"}
+    tc.append(path, tc.user(), tc.hook_record(), tc.assistant())
+    run()
+    assert report() == {"capture_state": "saved", "capture_company": 497}
+    assert report(OTHER) == {"capture_state": "unconfirmed"}
+    with closing(tc.capture.connect_state(root, "codex", SESSION)) as db:
+        state = tc.capture.load_state(db)
+        state["conversation_paused"] = True
+        tc.capture.save_state(db, state)
+        db.commit()
+    assert report() == {"capture_state": "paused"}

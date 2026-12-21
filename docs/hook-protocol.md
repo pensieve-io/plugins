@@ -30,25 +30,19 @@ Every briefing also sends `hook_revision`, an integer (`HOOK_REVISION` in
 service relies on changes, such as a new request field or hook; a service whose
 minimum is higher adds one line to the briefing asking the member to update the
 plugin. A service older than `hook_revision` refuses unknown fields with 422, so
-on a 422 the script asks once more in the same hook run without it or
-`capture_stopped`, keeping `client`, `session_id`, `event`,
-`delivery_id`, `force_refresh`, `source` and `turn_id`. The retry uses the
-remainder of a 9-second budget inside the 10-second hook timeout, and is skipped
-when less than half a second remains.
+on a 422 the script retries once within its budget without the optional
+revision and capture fields. It strips the legacy saving claim from the reply.
 
-A briefing for a conversation this machine has stopped saving for good also
-sends `capture_stopped`, the spool's reason name (for example `unproven_start`;
-see [conversation-capture.md](conversation-capture.md#not-saving-notice)). The
-service knows the conversation's company and its member's sharing choice, but
-not what this machine refused to save, and would otherwise give the agent a
-link to a transcript that will never exist. With the field it withholds the
-link and the consent marker, says in the briefing that the conversation is not
-saved and why, and answers the link itself with "not saved". The script reads
-the spool read-only (`spool_status`) just before the request, because on a
-conversation's first prompt the capture hook beside it is what records the
-stop; a busy, missing or unreadable spool sends nothing and the next prompt
-asks again. A stop that is not for good (a pause, a held context, a blocked
-turn) is never sent.
+The briefing hook reads the private spool for this account before asking.
+`capture_state` is `unconfirmed` for missing, busy, held or unverified capture,
+`paused` for either kind of pause, `active` for an active segment, or `saved`
+when its upload has been acknowledged. Only the latter two include
+`capture_company`. The service checks it against the current company and
+requires approved sharing before giving the agent a URL. A missing report
+defaults to unconfirmed. An unconfirmed briefing still supplies attribution
+so verification can finish. A permanent local stop sends `capture_stopped`
+with a bounded reason instead. The service explains the stop and withholds
+the link and consent marker. Pauses never create a permanent stop.
 
 The HTTP response is hook JSON containing `hookSpecificOutput.hookEventName`
 and `hookSpecificOutput.additionalContext`. A root-rendering fallback also sets
@@ -259,17 +253,15 @@ helper refuses a marker whose consent generation differs from the
 conversation's newest marker for the same account and company. See
 [a turn whose briefing failed](conversation-capture.md#a-turn-whose-briefing-failed).
 
-A fork whose parent has no spool on this machine asks which company the parent
-used: `POST https://mcp.pensieve.uk/hooks/fork` with the installation proof as
-bearer and `{"client", "session_id", "parent_id"}`. HTTP 200 returns
-`{"parent": "company", "context_id": N}` (the service has recorded the fork
-under that company), `{"parent": "stopped"}` (the parent may be saved nowhere,
-or the fork already used another company; the fork is stopped) or
-`{"parent": "unknown"}` (no record of the parent; nothing is recorded). 204,
-401, 403 and 404 (an older service) mean no answer, which with no local spool
-stops the fork as `inherited_history`. A timeout or server error leaves the
-fork undecided until its next hook; the request takes at most one second and
-half the hook's remaining budget. See
+A placed fork registers its company with
+`POST https://mcp.pensieve.uk/hooks/fork` using installation proof and
+`{"client", "session_id", "parent_id"}`. To verify a rewind before a later
+company switch it also sends `prefix_event`, the exact retained predecessor.
+The service returns `{"parent":"company","context_id":N}` after registration,
+`{"parent":"stopped"}` for an incompatible window, or `{"parent":"unknown"}`
+without a confirmed parent. Missing proof, refused or unavailable requests,
+and unverified history wait for a later hook. Each call takes at most one
+second and half the hook's remaining budget. See
 [forks](conversation-capture.md#forks).
 
 Command capture hooks establish a baseline at `SessionStart`, checkpoint at

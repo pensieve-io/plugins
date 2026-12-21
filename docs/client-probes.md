@@ -338,8 +338,9 @@ eighteen grounding checks (`fork_saved_as_a_branch`); `--fork-session` writes no
 `derived-from` record and stamps copied answers with `requestSessionId`, and
 its first hook (`UserPromptSubmit`) ran before the transcript existed. The
 desktop app's rewind form was checked against one real transcript, not by a
-fixture. No fixture serves `/hooks/fork`: both runs were vouched for by the
-source's local spool. The Codex fixture leaves its synthetic rollouts in the
+fixture. Both runs relied on the local parent spool. Both fixture servers now
+serve `/hooks/fork` so future probes can exercise child registration.
+The Codex fixture leaves its synthetic rollouts in the
 real `~/.codex/sessions`; remove them after a run.
 
 ### Delivery acknowledgement boundary

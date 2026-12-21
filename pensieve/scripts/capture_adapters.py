@@ -355,6 +355,10 @@ def context_use(name: object, namespace: object, arguments: object) -> list[Capt
     if call is None:
         return []
     server, tool = call
+    # A managed connector's provider is explicit. An arbitrary MCP alias
+    # isn't proof of a different provider (desktop connectors can be opaque).
+    if server.startswith("codex_apps__") and "pensieve" not in server.casefold():
+        return []
     if "pensieve" not in server.casefold() and tool not in COMPANY_TOOLS:
         return []
     if isinstance(arguments, str):
@@ -469,8 +473,16 @@ def normalise(
                 and item.get("type") == "McpToolCall"
                 and isinstance(item.get("server"), str)
                 and isinstance(item.get("tool"), str)
-                and item.get("status") in {"completed", "failed"}
+                and (
+                    item.get("status") == "completed"
+                    or (
+                        item.get("status") == "failed"
+                        and (item.get("result") is not None or item.get("error") is not None)
+                    )
+                )
             ):
+                # An empty native failure delivered no company content. Never
+                # infer this from a string or ignore a partial result.
                 # Context exposure applies to reads as well as writes, even
                 # when a code-mode wrapper hid the ordinary invocation record.
                 # It needs no turn match: any call in this thread is exposure.

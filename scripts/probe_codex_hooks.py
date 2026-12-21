@@ -186,6 +186,13 @@ def run_probe(
                 self.end_headers()
                 self.wfile.write(payload)
                 return
+            if self.path == "/hooks/fork":
+                assert self.headers.get("Authorization") == "Bearer " + CAPTURE_KEY
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"parent":"company","context_id":497}')
+                return
             if self.path == "/hooks/briefing":
                 assert self.headers.get("Authorization") == "Bearer " + CAPTURE_KEY
                 append(output / "briefings.jsonl", request)

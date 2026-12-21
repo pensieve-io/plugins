@@ -53,7 +53,7 @@ MARKER_ENDPOINT = "https://mcp.pensieve.uk/hooks/marker"
 # can ask an older installation to update its plugin.
 HOOK_REVISION = 3
 # Fields an older service, whose request model forbids unknown fields, refuses.
-OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "capture_stopped")
+OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "capture_stopped", "capture_state", "capture_company")
 STOP_REASON = re.compile(r"[a-z_]{1,50}")
 BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
@@ -81,6 +81,7 @@ def checked_endpoint(value: str) -> str:
         CONNECTION_ENDPOINT,
         RECALL_ENDPOINT,
         MARKER_ENDPOINT,
+        "https://mcp.pensieve.uk/hooks/fork",
     }:
         return value
     parsed = urlsplit(value)
@@ -334,27 +335,30 @@ def failure(event: str, client: str, session: str | None, reason: str = "") -> d
     }
 
 
-def stopped_capture(client: str, session: str) -> str | None:
-    """Why this machine stopped saving the conversation for good, if it has.
-
-    Pensieve knows a conversation's company and its member's sharing choice, but
-    not what this machine refused to save. Without this the briefing would hand
-    the agent a link to a transcript that will never exist. A reason name only;
-    an unreadable or busy spool says nothing and the next prompt asks again.
-    """
+def capture_report(client: str, session: str, owner: str) -> dict:
+    """Only report active capture for a verified local segment of this account."""
     import sqlite3
 
+    from capture_pause import is_paused
     from conversation_capture import STATE_PATH, spool_status
 
     root = Path(os.environ.get("PENSIEVE_CAPTURE_STATE", str(STATE_PATH)))
+    if is_paused(root):
+        return {"capture_state": "paused"}
     try:
-        spool = spool_status(root, client, session)
+        spool = spool_status(root, client, session, owner=owner)
     except (OSError, ValueError, sqlite3.DatabaseError):
-        return None
-    if spool.get("stopped") is not True:
-        return None
-    reason = spool.get("blocked_reason")
-    return reason if isinstance(reason, str) and STOP_REASON.fullmatch(reason) else "stopped"
+        return {"capture_state": "unconfirmed"}
+    if spool.get("stopped"):
+        reason = spool.get("blocked_reason")
+        return {
+            "capture_stopped": reason
+            if isinstance(reason, str) and STOP_REASON.fullmatch(reason)
+            else "stopped"
+        }
+    if spool.get("conversation_paused"):
+        return {"capture_state": "paused"}
+    return spool.get("report", {"capture_state": "unconfirmed"})
 
 
 def run_hook(
@@ -457,12 +461,11 @@ def run_hook(
         body["hook_revision"] = HOOK_REVISION
         # Read as late as possible: on a conversation's first prompt the capture
         # hook, which runs beside this one, is what records the stop.
-        stopped = stopped_capture(client, session)
-        if stopped:
-            body["capture_stopped"] = stopped
+        body.update(capture_report(client, session, profile["user_id"]))
         code, result = request(endpoint, key, body)
         remaining = started + HOOK_BUDGET_SECONDS - time.monotonic()
-        if code == 422 and remaining >= MIN_RETRY_SECONDS:
+        legacy = code == 422 and remaining >= MIN_RETRY_SECONDS
+        if legacy:
             # An older service refuses fields it does not know; ask once more
             # with only the fields every service accepts.
             body = {k: v for k, v in body.items() if k not in OPTIONAL_BRIEFING_FIELDS}
@@ -487,6 +490,14 @@ def run_hook(
                 and isinstance(output.get("additionalContext", ""), str)
                 and output.get("hookEventName") == event
             ):
+                if legacy and output and "additionalContext" in output:
+                    # A pre-status service can still ground the agent. Its optional
+                    # link trailer is based on consent alone.
+                    output["additionalContext"] = re.sub(
+                        r"(?m)^This conversation is being saved to Pensieve as [^\n]+",
+                        "Transcript saving is unconfirmed. Do not cite a conversation link.",
+                        output["additionalContext"],
+                    )
                 if available:
                     state.pop("needs_refresh", None)
                     # What the status command reads. `needs_refresh` is set while

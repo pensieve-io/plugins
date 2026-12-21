@@ -118,17 +118,16 @@ def test_a_fork_of_a_parent_that_used_another_company_stops(tmp_path, monkeypatc
     assert spool(state)["blocked_reason"] == "multiple_contexts"
 
 
-def test_a_fork_whose_parent_nobody_can_vouch_for_stops_and_says_why(tmp_path, monkeypatch):
+def test_a_fork_awaits_evidence_without_uploading(tmp_path, monkeypatch):
     first = turn("First")
     path, cfg, state, calls, _run = parent(tmp_path, monkeypatch, first)
     next(state.glob(f"claude-{SESSION}.sqlite3")).unlink()
     path.rename(tmp_path / f"{SESSION}.jsonl")
     fork_path = tmp_path / "fork.jsonl"
     append(fork_path, DERIVED, *copied(first), *turn("Edited", session=FORK))
-    output = fork_hook("UserPromptSubmit", cfg, state, fork_path)
+    fork_hook("UserPromptSubmit", cfg, state, fork_path)
     assert saved(calls) == []
-    assert spool(state)["blocked_reason"] == "inherited_history"
-    assert "a fork or a rewind" in output["hookSpecificOutput"]["additionalContext"]
+    assert spool(state)["fork_pending"]
 
 
 @pytest.mark.parametrize(
@@ -136,7 +135,7 @@ def test_a_fork_whose_parent_nobody_can_vouch_for_stops_and_says_why(tmp_path, m
     [
         (("company", 497), None),
         (("stopped", None), "multiple_contexts"),
-        (("unknown", None), "inherited_history"),
+        (("unknown", None), "pending"),
     ],
 )
 def test_without_a_parent_spool_pensieves_record_of_the_parent_decides(
@@ -149,14 +148,16 @@ def test_without_a_parent_spool_pensieves_record_of_the_parent_decides(
     asked = []
     monkeypatch.setattr("plugin_connection.installation_proof", lambda config, client: "proof")
     monkeypatch.setattr(
-        capture_fork, "inherit_company", lambda *args: asked.append(args[2:5]) or answer
+        capture_fork, "inherit_company", lambda *args, **kwargs: asked.append(args[2:5]) or answer
     )
     fork_path = tmp_path / "fork.jsonl"
     append(fork_path, DERIVED, *copied(first), *turn("Edited", session=FORK))
     fork_hook("UserPromptSubmit", cfg, state, fork_path)
     fork_hook("Stop", cfg, state, fork_path)
     assert asked[0] == ("claude", FORK, SESSION)
-    if reason:
+    if reason == "pending":
+        assert saved(calls) == [] and spool(state)["fork_pending"]
+    elif reason:
         assert saved(calls) == []
         assert spool(state)["blocked_reason"] == reason
     else:
@@ -173,7 +174,7 @@ def test_an_unanswered_lookup_leaves_the_fork_to_ask_again(tmp_path, monkeypatch
     path.rename(tmp_path / f"{SESSION}.jsonl")
     answers = [capture_fork.ForkPending(), ("company", 497)]
 
-    def lookup(*args):
+    def lookup(*args, **kwargs):
         answer = answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -214,6 +215,7 @@ def test_a_fork_turn_briefed_before_pensieve_knew_its_company_waits_for_it(tmp_p
     fork_hook("UserPromptSubmit", cfg, state, fork_path)
     assert spool(state)["phase"] == "holding"
     monkeypatch.setattr("plugin_connection.installation_proof", lambda config, client: "proof")
+    monkeypatch.setattr(capture_fork, "inherit_company", lambda *args, **kwargs: ("company", 497))
     monkeypatch.setattr(
         capture, "fetch_marker", lambda *args: (True, marker(client="claude", session=FORK))
     )
@@ -269,17 +271,23 @@ def test_a_parent_read_by_an_older_plugin_cannot_vouch(tmp_path, monkeypatch):
     append(fork_path, DERIVED, *copied(first), *turn("Edited", session=FORK))
     fork_hook("UserPromptSubmit", cfg, state, fork_path)
     assert saved(calls) == []
-    assert spool(state)["blocked_reason"] == "inherited_history"
+    assert spool(state)["fork_pending"]
 
 
-def test_a_conversation_that_is_not_a_fork_still_needs_a_proven_start(tmp_path, monkeypatch):
+def test_a_complete_history_is_verified_without_backfill(tmp_path, monkeypatch):
     first = turn("First", session=FORK)
     _path, cfg, state, calls, _run = parent(tmp_path, monkeypatch)
     resumed = tmp_path / "resumed.jsonl"
     append(resumed, *first)
     fork_hook("UserPromptSubmit", cfg, state, resumed)
     assert saved(calls) == []
-    assert spool(state)["blocked_reason"] == "unproven_start"
+    assert spool(state)["contexts_used"] == [497]
+    append(resumed, *turn("After verification", session=FORK))
+    fork_hook("Stop", cfg, state, resumed)
+    assert [e["content"] for e in saved(calls)] == [
+        "After verification",
+        "After verification answered",
+    ]
 
 
 def test_a_parent_keeps_its_own_head_after_it_is_forked(tmp_path, monkeypatch):
@@ -307,7 +315,9 @@ def test_a_parent_keeps_its_own_head_after_it_is_forked(tmp_path, monkeypatch):
         (200, {"parent": "company", "context_id": 497}, ("company", 497)),
         (200, {"parent": "stopped"}, ("stopped", None)),
         (200, {"parent": "unknown"}, ("unknown", None)),
-        (404, None, ("unanswered", None)),
+        (404, None, None),
+        (401, None, None),
+        (403, None, None),
         (204, None, ("unanswered", None)),
         (503, None, None),
         (200, {"parent": "company", "context_id": "497"}, None),
