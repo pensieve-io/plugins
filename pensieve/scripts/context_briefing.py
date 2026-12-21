@@ -51,7 +51,7 @@ RECALL_ENDPOINT = "https://mcp.pensieve.uk/hooks/recall"
 MARKER_ENDPOINT = "https://mcp.pensieve.uk/hooks/marker"
 # Bumped whenever hook behaviour the service relies on changes, so a briefing
 # can ask an older installation to update its plugin.
-HOOK_REVISION = 3
+HOOK_REVISION = 4
 # Fields an older service, whose request model forbids unknown fields, refuses.
 OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "capture_stopped", "capture_state", "capture_company")
 STOP_REASON = re.compile(r"[a-z_]{1,50}")
@@ -82,6 +82,7 @@ def checked_endpoint(value: str) -> str:
         RECALL_ENDPOINT,
         MARKER_ENDPOINT,
         "https://mcp.pensieve.uk/hooks/fork",
+        "https://mcp.pensieve.uk/hooks/history",
     }:
         return value
     parsed = urlsplit(value)
@@ -108,6 +109,7 @@ def checked_endpoint(value: str) -> str:
             "/hooks/recall",
             "/hooks/marker",
             "/hooks/fork",
+            "/hooks/history",
         }
         or (parsed.port is not None and parsed.port < 1)
     ):
@@ -335,6 +337,30 @@ def failure(event: str, client: str, session: str | None, reason: str = "") -> d
     }
 
 
+def launch_import(client: str, import_id: str) -> None:
+    """Run independently of the host hook deadline. Credentials stay off argv."""
+    import subprocess
+
+    try:
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-E",
+                "-s",
+                str(Path(__file__).with_name("capture_history.py")),
+                client,
+                import_id,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=Path.home(),
+            start_new_session=True,
+        )
+    except OSError:
+        pass  # The next briefing offers the same request again.
+
+
 def capture_report(client: str, session: str, owner: str) -> dict:
     """Only report active capture for a verified local segment of this account."""
     import sqlite3
@@ -474,6 +500,15 @@ def run_hook(
             )
         if code == 200 and isinstance(result, dict):
             available = result.pop("briefing_available", True) is True
+            grant = result.pop("history_import", None)
+            if (
+                endpoint == BRIEFING_ENDPOINT
+                and config == CONFIG_PATH
+                and isinstance(grant, dict)
+                and valid_uuid(grant.get("import_id"))
+                and not legacy
+            ):
+                launch_import(client, grant["import_id"])
             # The saving context's name, kept on one line for the status command.
             # Consumed here: a host may refuse hook output fields it does not know.
             context = result.pop("context", None)

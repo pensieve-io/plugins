@@ -365,6 +365,7 @@ def scan(
             if state.get("observed_revocations", {}).get(scope) != epoch
         ]
         if changed and (state["offset"] is not None or previous is not None):
+            state["history_excluded"] = True
             cutover = {
                 "offset": details.st_size,
                 "scopes": changed,
@@ -386,6 +387,7 @@ def scan(
                 block(db, state, "credential_removed")
         state["observed_revocations"] = revocations
         if state.pop("resume_fence", False):
+            state["history_excluded"] = True
             # The member resumed this conversation. What was written while it was
             # paused is still read, since a company named there counts, but none
             # of it is kept, and the next prompt needs a marker of its own.
@@ -396,6 +398,7 @@ def scan(
         # A start proven before any credential (a cloud session not yet paired)
         # holds nothing a first credential could wrongly inherit.
         if previous not in (None, {}) and previous != fingerprints:
+            state["history_excluded"] = True
             # Only changed credentials start a new capture interval. Keep scanning
             # unread work for unaffected scopes, including across bounded scans.
             state.setdefault("profile_cutovers", []).append(
@@ -831,6 +834,8 @@ def upload(batch: dict, key: str, endpoint: str, timeout: float) -> dict | str:
                 return unavailable(f"http_{response.status}")
             result = json.loads(response.read(4097))
     except HTTPError as exc:
+        if exc.code == 409 and batch.get("historical"):
+            return "conflict"
         if exc.code == 410:
             try:
                 result = json.loads(exc.read(4097))
@@ -1556,6 +1561,7 @@ def set_conversation_saving(
         was_paused = state.get("conversation_paused") is True
         if pause:
             state["conversation_paused"] = True
+            state["history_excluded"] = True
         elif was_paused:
             del state["conversation_paused"]
             state["resume_fence"] = True
@@ -1713,7 +1719,10 @@ def setup_lines(config: Path, client: str, briefing: dict) -> dict:
         signed_in, context = "yes", "loaded in this conversation"
     else:
         signed_in, context = "yes", "not loaded yet; send a message, then check again"
-    return {"Hooks": "running", "Signed in": signed_in, "Company context": context}
+    lines = {"Hooks": "running", "Signed in": signed_in, "Company context": context}
+    if profile and profile.get("installation_id"):
+        lines["Device"] = profile["installation_id"][:8]
+    return lines
 
 
 def context_label(briefing: dict, context: int) -> str:

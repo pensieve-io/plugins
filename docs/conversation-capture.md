@@ -67,10 +67,34 @@ work from before its cutover. Already durable batches retain their exact bytes a
 original consent generation; the server accepts retries only while that scope and
 generation remain authorised.
 
-This stage does not import historical conversations. An explicit history-import
-flow is separate work. Transcripts remain until explicitly deleted. Turning
+Only a separate history request can import earlier conversations. Transcripts remain until explicitly deleted. Turning
 sharing off can retain or delete your existing raw transcripts in that context;
 extracted company knowledge remains.
+
+## Local history import
+
+The member selects one installation and company in the browser, with a 90-day,
+custom or all-history window. A separate checkbox includes unassigned work.
+Any local account's unassigned history may include personal material. Older
+hosts can lack evidence of past pauses, so choose the dates carefully.
+
+On its next briefing the selected plugin launches a short-lived worker. The
+worker checks approval before scanning `~/.claude/projects` or
+`~/.codex/{sessions,archived_sessions}` on the local machine. It checks the
+whole window for company use before uploading visible prompts and replies
+inside the dates. Tools, original attachments and hidden reasoning stay local.
+Claude subagents are checked only for company exposure. Conflicting contexts
+or owners, known pauses, retired segments, unread live tails and unverifiable
+fork boundaries exclude a session. A paused machine holds the entire import.
+Live hooks retain an exclusion after a pause so a later re-import cannot
+publish that interval.
+
+Imports reuse the live normaliser, secret masking, native event IDs and bounded
+upload receipts. An exact shared ancestor links a branch. Each private
+checkpoint holds counts, a request ID and a digest of the session list. If the
+list changes, discovery restarts and the service deduplicates on native IDs.
+A later prompt retries interrupted work within the 24-hour grant. Reopen the
+web settings to see progress, cancel or request another import.
 
 ## What is saved
 

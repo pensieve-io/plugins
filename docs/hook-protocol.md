@@ -26,12 +26,20 @@ agent's branch arrive after a shell command instead, through
 [branch recall](#branch-recall).
 
 Every briefing also sends `hook_revision`, an integer (`HOOK_REVISION` in
-`context_briefing.py`, currently 3). It is bumped whenever hook behaviour the
+`context_briefing.py`, currently 4). It is bumped whenever hook behaviour the
 service relies on changes, such as a new request field or hook; a service whose
 minimum is higher adds one line to the briefing asking the member to update the
 plugin. A service older than `hook_revision` refuses unknown fields with 422, so
 on a 422 the script retries once within its budget without the optional
 revision and capture fields. It strips the legacy saving claim from the reply.
+
+From revision 4 a local installation can receive a `history_import` field.
+The plugin removes it before the host sees the response and passes only the
+request UUID to a separate worker. `POST /hooks/history` rechecks the grant,
+records counts and returns the approved range, company and generation.
+Historical uploads carry `import_id` on the ordinary conversation batch.
+A cancelled or superseded request grants no access. Nothing on this route can
+create or widen an approval.
 
 The briefing hook reads the private spool for this account before asking.
 `capture_state` is `unconfirmed` for missing, busy, held or unverified capture,
