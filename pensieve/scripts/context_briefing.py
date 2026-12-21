@@ -51,9 +51,10 @@ RECALL_ENDPOINT = "https://mcp.pensieve.uk/hooks/recall"
 MARKER_ENDPOINT = "https://mcp.pensieve.uk/hooks/marker"
 # Bumped whenever hook behaviour the service relies on changes, so a briefing
 # can ask an older installation to update its plugin.
-HOOK_REVISION = 2
+HOOK_REVISION = 3
 # Fields an older service, whose request model forbids unknown fields, refuses.
-OPTIONAL_BRIEFING_FIELDS = ("hook_revision",)
+OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "capture_stopped")
+STOP_REASON = re.compile(r"[a-z_]{1,50}")
 BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
 # OAuth then pairs it. Cloud sessions' connectors never send the plugin header.
@@ -332,6 +333,29 @@ def failure(event: str, client: str, session: str | None, reason: str = "") -> d
     }
 
 
+def stopped_capture(client: str, session: str) -> str | None:
+    """Why this machine stopped saving the conversation for good, if it has.
+
+    Pensieve knows a conversation's company and its member's sharing choice, but
+    not what this machine refused to save. Without this the briefing would hand
+    the agent a link to a transcript that will never exist. A reason name only;
+    an unreadable or busy spool says nothing and the next prompt asks again.
+    """
+    import sqlite3
+
+    from conversation_capture import STATE_PATH, spool_status
+
+    root = Path(os.environ.get("PENSIEVE_CAPTURE_STATE", str(STATE_PATH)))
+    try:
+        spool = spool_status(root, client, session)
+    except (OSError, ValueError, sqlite3.DatabaseError):
+        return None
+    if spool.get("stopped") is not True:
+        return None
+    reason = spool.get("blocked_reason")
+    return reason if isinstance(reason, str) and STOP_REASON.fullmatch(reason) else "stopped"
+
+
 def run_hook(
     payload: dict,
     client: str,
@@ -430,6 +454,11 @@ def run_hook(
         if turn:
             body["turn_id"] = turn
         body["hook_revision"] = HOOK_REVISION
+        # Read as late as possible: on a conversation's first prompt the capture
+        # hook, which runs beside this one, is what records the stop.
+        stopped = stopped_capture(client, session)
+        if stopped:
+            body["capture_stopped"] = stopped
         code, result = request(endpoint, key, body)
         remaining = started + HOOK_BUDGET_SECONDS - time.monotonic()
         if code == 422 and remaining >= MIN_RETRY_SECONDS:

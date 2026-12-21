@@ -3,6 +3,7 @@
 import io
 import json
 import re
+from contextlib import closing
 
 import capture_config as config
 import context_briefing as briefing
@@ -433,7 +434,47 @@ def test_the_context_name_is_kept_for_status_and_never_reaches_the_host(setup, m
 def test_every_briefing_names_the_hook_revision(setup, event):
     path, calls = setup
     briefing.run_hook(payload(event), "codex", path)
-    assert calls[-1][3]["hook_revision"] == briefing.HOOK_REVISION == 2
+    assert calls[-1][3]["hook_revision"] == briefing.HOOK_REVISION == 3
+
+
+def stop_spool(root, reason, *, client="codex"):
+    import conversation_capture as capture
+
+    with closing(capture.connect_state(root, client, SESSION)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = capture.load_state(db)
+        if reason is not None:
+            capture.discard_conversation(db, state, reason)
+        capture.save_state(db, state)
+        db.commit()
+
+
+def test_a_conversation_this_machine_stopped_saving_says_so_to_the_service(
+    setup, monkeypatch, tmp_path
+):
+    """Otherwise the briefing links a transcript that will never exist."""
+    path, calls = setup
+    root = tmp_path / "spools"
+    monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(root))
+    briefing.run_hook(payload(), "codex", path)
+    assert "capture_stopped" not in calls[-1][3]  # No spool: nothing is known.
+    stop_spool(root, None)
+    briefing.run_hook(payload(), "codex", path)
+    assert "capture_stopped" not in calls[-1][3]  # A spool that is saving.
+    stop_spool(root, "unproven_start")
+    briefing.run_hook(payload(), "codex", path)
+    assert calls[-1][3]["capture_stopped"] == "unproven_start"
+
+
+def test_an_unreadable_spool_never_fails_the_briefing(setup, monkeypatch, tmp_path):
+    path, calls = setup
+    root = tmp_path / "spools"
+    monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(root))
+    stop_spool(root, "unproven_start")
+    (root / f"codex-{SESSION}.sqlite3").chmod(0o644)  # Not a private spool: not trusted.
+    result = briefing.run_hook(payload(), "codex", path)
+    assert result["hookSpecificOutput"]["additionalContext"] == "company primer"
+    assert "capture_stopped" not in calls[-1][3]
 
 
 def test_an_older_service_is_asked_again_without_the_fields_it_refuses(setup, monkeypatch):
@@ -449,12 +490,13 @@ def test_an_older_service_is_asked_again_without_the_fields_it_refuses(setup, mo
         }
 
     monkeypatch.setattr(briefing, "request", request)
+    monkeypatch.setattr(briefing, "stopped_capture", lambda *_a: "unproven_start")
     event = dict(payload("SessionStart"), source="startup")
     result = briefing.run_hook(event, "codex", path)
     assert result["hookSpecificOutput"]["additionalContext"] == "primer"
     assert len(sent) == 2
     first, (retry, timeout) = sent[0][0], sent[1]
-    assert "hook_revision" in first
+    assert "hook_revision" in first and "capture_stopped" in first
     assert set(retry) == {
         "client",
         "session_id",

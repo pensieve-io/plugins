@@ -26,15 +26,29 @@ agent's branch arrive after a shell command instead, through
 [branch recall](#branch-recall).
 
 Every briefing also sends `hook_revision`, an integer (`HOOK_REVISION` in
-`context_briefing.py`, currently 2). It is bumped whenever hook behaviour the
+`context_briefing.py`, currently 3). It is bumped whenever hook behaviour the
 service relies on changes, such as a new request field or hook; a service whose
 minimum is higher adds one line to the briefing asking the member to update the
 plugin. A service older than `hook_revision` refuses unknown fields with 422, so
-on a 422 the script asks once more in the same hook run without it, keeping
-`client`, `session_id`, `event`,
+on a 422 the script asks once more in the same hook run without it or
+`capture_stopped`, keeping `client`, `session_id`, `event`,
 `delivery_id`, `force_refresh`, `source` and `turn_id`. The retry uses the
 remainder of a 9-second budget inside the 10-second hook timeout, and is skipped
 when less than half a second remains.
+
+A briefing for a conversation this machine has stopped saving for good also
+sends `capture_stopped`, the spool's reason name (for example `unproven_start`;
+see [conversation-capture.md](conversation-capture.md#not-saving-notice)). The
+service knows the conversation's company and its member's sharing choice, but
+not what this machine refused to save, and would otherwise give the agent a
+link to a transcript that will never exist. With the field it withholds the
+link and the consent marker, says in the briefing that the conversation is not
+saved and why, and answers the link itself with "not saved". The script reads
+the spool read-only (`spool_status`) just before the request, because on a
+conversation's first prompt the capture hook beside it is what records the
+stop; a busy, missing or unreadable spool sends nothing and the next prompt
+asks again. A stop that is not for good (a pause, a held context, a blocked
+turn) is never sent.
 
 The HTTP response is hook JSON containing `hookSpecificOutput.hookEventName`
 and `hookSpecificOutput.additionalContext`. A root-rendering fallback also sets

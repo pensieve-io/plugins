@@ -266,7 +266,13 @@ next observed prompt. These references are client reports, not authorization
 or server-authenticated evidence of a successful tool write.
 
 Forks do not capture. An exact parent event proves ancestry but does not prove
-all company content inherited by the model. Codex's `forked_from_id` permanently
+all company content inherited by the model. In the Claude desktop app, rewinding
+a conversation is a fork: the app continues under a new session id whose
+transcript begins with a `derived-from` record and the parent's copied turns,
+and whose first hook is `UserPromptSubmit`, so the rest of that conversation is
+refused as `unproven_start` (seen 2026-12-19). The briefing hook reports the
+stop to the service, so the agent is told the conversation is not saved rather
+than given its link ([hook-protocol.md](hook-protocol.md)). Codex's `forked_from_id` permanently
 stops the new conversation's capture. Claude can fork without SessionStart or a
 transcript file; a missing file at UserPromptSubmit therefore proves nothing.
 Only a fresh SessionStart can establish a new spool. A bounded initial scan
