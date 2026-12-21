@@ -67,10 +67,37 @@ work from before its cutover. Already durable batches retain their exact bytes a
 original consent generation; the server accepts retries only while that scope and
 generation remain authorised.
 
-This stage does not import historical conversations. An explicit history-import
-flow is separate work. Transcripts remain until explicitly deleted. Turning
+Only a separate history request can import earlier conversations. Transcripts remain until explicitly deleted. Turning
 sharing off can retain or delete your existing raw transcripts in that context;
 extracted company knowledge remains.
+
+## Local history import
+
+The member chooses a computer and how far back to go in the browser: 30 days, 90
+days or everything. Every chat in that time is imported, personal ones and those
+with no recorded company included; the web page says so beside the button.
+Computers are told apart by their own name, which each briefing sends.
+
+On its next briefing the chosen computer launches a short-lived worker. It checks
+approval before scanning `~/.claude/projects` or
+`~/.codex/{sessions,archived_sessions}`, and checks a whole chat for company use
+before uploading the visible prompts, replies and turn ends inside the dates.
+Tools, attachments and hidden reasoning stay local. A Claude turn from before the
+Stop hook existed counts as finished when its last reply ended with `end_turn`.
+
+A chat is left out if it used another company or account, was paused or stopped,
+is still being written, follows a fork point that cannot be proven, or opens with
+a compaction whose original records are missing. Compaction later in a chat, a
+Codex rewind and a large record do not exclude it. A paused machine holds the
+entire import. Live hooks retain an exclusion after a pause so a later re-import
+cannot publish that interval. Older hosts can lack evidence of past pauses.
+
+Imports reuse the live normaliser, secret masking, native event IDs and bounded
+upload receipts. An exact shared ancestor links a branch. Each private
+checkpoint holds counts, a request ID and a digest of the session list. If the
+list changes, discovery restarts and the service deduplicates on native IDs.
+A later prompt retries interrupted work within the 24-hour grant. Reopen the
+web settings to see progress, cancel or request another import.
 
 ## What is saved
 

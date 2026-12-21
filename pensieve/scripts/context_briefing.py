@@ -51,9 +51,9 @@ RECALL_ENDPOINT = "https://mcp.pensieve.uk/hooks/recall"
 MARKER_ENDPOINT = "https://mcp.pensieve.uk/hooks/marker"
 # Bumped whenever hook behaviour the service relies on changes, so a briefing
 # can ask an older installation to update its plugin.
-HOOK_REVISION = 3
+HOOK_REVISION = 4
 # Fields an older service, whose request model forbids unknown fields, refuses.
-OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "not_saving")
+OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "not_saving", "device_name")
 STOP_REASON = re.compile(r"[a-z_]{1,50}")
 BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
@@ -82,6 +82,7 @@ def checked_endpoint(value: str) -> str:
         RECALL_ENDPOINT,
         MARKER_ENDPOINT,
         "https://mcp.pensieve.uk/hooks/fork",
+        "https://mcp.pensieve.uk/hooks/history",
     }:
         return value
     parsed = urlsplit(value)
@@ -108,6 +109,7 @@ def checked_endpoint(value: str) -> str:
             "/hooks/recall",
             "/hooks/marker",
             "/hooks/fork",
+            "/hooks/history",
         }
         or (parsed.port is not None and parsed.port < 1)
     ):
@@ -335,6 +337,38 @@ def failure(event: str, client: str, session: str | None, reason: str = "") -> d
     }
 
 
+def device_name() -> str:
+    """What this computer calls itself, so its owner can choose it for an import."""
+    import platform
+
+    name = platform.node().removesuffix(".local")
+    return "".join(c for c in name if c.isprintable()).strip()[:64] or "this computer"
+
+
+def launch_import(client: str, import_id: str) -> None:
+    """Run independently of the host hook deadline. Credentials stay off argv."""
+    import subprocess
+
+    try:
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-E",
+                "-s",
+                str(Path(__file__).with_name("capture_history.py")),
+                client,
+                import_id,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=Path.home(),
+            start_new_session=True,
+        )
+    except OSError:
+        pass  # The next briefing offers the same request again.
+
+
 def not_saving(client: str, session: str, started_here: bool, last: str | None) -> str | None:
     """Why this machine is not saving the conversation, or None while nothing is wrong.
 
@@ -467,6 +501,7 @@ def run_hook(
         if turn:
             body["turn_id"] = turn
         body["hook_revision"] = HOOK_REVISION
+        body["device_name"] = device_name()
         # Read as late as possible: on a conversation's first prompt the capture
         # hook, which runs beside this one, is what records the stop.
         started_here = event == "SessionStart" and source in {None, "", "startup", "clear"}
@@ -486,6 +521,15 @@ def run_hook(
             )
         if code == 200 and isinstance(result, dict):
             available = result.pop("briefing_available", True) is True
+            grant = result.pop("history_import", None)
+            if (
+                endpoint == BRIEFING_ENDPOINT
+                and config == CONFIG_PATH
+                and isinstance(grant, dict)
+                and valid_uuid(grant.get("import_id"))
+                and not legacy
+            ):
+                launch_import(client, grant["import_id"])
             # The saving context's name, kept on one line for the status command.
             # Consumed here: a host may refuse hook output fields it does not know.
             context = result.pop("context", None)
