@@ -31,18 +31,18 @@ service relies on changes, such as a new request field or hook; a service whose
 minimum is higher adds one line to the briefing asking the member to update the
 plugin. A service older than `hook_revision` refuses unknown fields with 422, so
 on a 422 the script retries once within its budget without the optional
-revision and capture fields. It strips the legacy saving claim from the reply.
+fields. If this machine is not saving the conversation, it also replaces the
+older service's saving claim in the reply.
 
-The briefing hook reads the private spool for this account before asking.
-`capture_state` is `unconfirmed` for missing, busy, held or unverified capture,
-`paused` for either kind of pause, `active` for an active segment, or `saved`
-when its upload has been acknowledged. Only the latter two include
-`capture_company`. The service checks it against the current company and
-requires approved sharing before giving the agent a URL. A missing report
-defaults to unconfirmed. An unconfirmed briefing still supplies attribution
-so verification can finish. A permanent local stop sends `capture_stopped`
-with a bounded reason instead. The service explains the stop and withholds
-the link and consent marker. Pauses never create a permanent stop.
+`not_saving` is why this machine is not saving the conversation, a bounded
+reason name read from the private spool just before asking. It is absent while
+nothing is wrong, so a healthy conversation has its link from the first prompt
+and its briefing never changes as uploads land. `paused` (either kind of pause)
+and a permanent stop such as `unproven_start` have the service explain it and
+withhold both the link and the consent marker. `verifying` means the history a
+fork or a late start inherited is still being checked: the link waits, and the
+marker stays so verification can finish. A spool that is busy leaves the last
+answer standing. The service stores none of it.
 
 The HTTP response is hook JSON containing `hookSpecificOutput.hookEventName`
 and `hookSpecificOutput.additionalContext`. A root-rendering fallback also sets

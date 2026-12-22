@@ -43,7 +43,7 @@ from capture_config import (
     private_lock,
     profiles,
 )
-from capture_fork import ForkPending, ForkRefused, fork_source, prove_fork
+from capture_fork import ForkPending, ForkRefused, fork_source, parent_paused, prove_fork
 from capture_health import read_health, record_health
 from capture_pause import conversation_command, pause_state
 from capture_protocol import HEADER, MAX_BATCH_BYTES, MAX_BATCH_EVENTS, VERSION, check
@@ -284,7 +284,6 @@ def scan(
     db.execute(
         "DELETE FROM anchors WHERE segment IS NULL AND event_id NOT IN (SELECT id FROM events)"
     )
-    db.execute("DELETE FROM anchors WHERE segment IN (SELECT id FROM segments WHERE retired=1)")
     if not path.is_absolute():
         raise ValueError("host transcript path must be absolute")
     fingerprints = {
@@ -416,6 +415,14 @@ def scan(
                     # A retry may see the entire first turn. Freeze what was
                     # inherited at the first observation, before any lookup.
                     state.setdefault("fork_boundary", details.st_size)
+                    if not state.get("pause_checked"):
+                        # A rewind never undoes a pause. Asked once: what the
+                        # member does to either conversation later is its own.
+                        paused = parent_paused(root_of(db), client, parent)
+                        state["pause_checked"] = True
+                        if paused:
+                            state.update(conversation_paused=True, pause_inherited=True)
+                            return
                     baseline = adopt_fork(
                         db,
                         state,
@@ -433,7 +440,9 @@ def scan(
                         state.setdefault("revocation_cutovers", []).append(
                             {"offset": details.st_size, "scopes": ["*"]}
                         )
-                        state.pop("fork_parent", None)
+                        if db.execute("SELECT 1 FROM anchors LIMIT 1").fetchone():
+                            # Its next turn follows its own saved ones, not the parent's.
+                            state["fork_parent"] = None
                 elif fresh_file and not state.get("recheck"):
                     baseline = 0
                 elif not has_prior_history(handle, details.st_size, client, session):
@@ -660,6 +669,16 @@ def adopt_fork(
         state.pop("parent_offsets", None)
     state["inherited_contexts"] = list(state.get("contexts_used", []))
     state["fork_parent"] = proof["fork_parent"]
+    # Made here, not with the rest: a full spool must still open and drain.
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS inherited (ordinal INTEGER PRIMARY KEY, host TEXT NOT NULL,"
+        " event_id TEXT NOT NULL, owner TEXT NOT NULL, context INTEGER NOT NULL,"
+        " generation TEXT NOT NULL)"
+    )
+    db.executemany(
+        "INSERT OR REPLACE INTO inherited VALUES (?,?,?,?,?,?)",
+        [(at, *point) for at, point in proof["inherited"].items()],
+    )
     return proof["offset"]
 
 
@@ -1783,6 +1802,8 @@ NOTICES = {
     "upload_failing": "the last {failures} uploads failed; queued turns are kept and retried "
     "automatically",
     "paused": "saving is paused on this machine; `pensieve resume` turns it back on",
+    "pause_inherited": "the conversation it was forked or rewound from is paused, so it "
+    "started paused; the plugin's resume command turns saving on for this one",
 }
 # The stops for good that only this machine knows of, each told once.
 STOP_NOTICES = {
@@ -1802,6 +1823,8 @@ REFUSED_STATUSES = {"service_hold", "capture_disabled", "forbidden"}
 
 
 def notice_reason(db, state: dict, health: dict | None) -> str | None:
+    if state.get("conversation_paused") and state.get("pause_inherited"):
+        return "pause_inherited"
     if state.get("capture_stopped"):
         reason = state.get("blocked_reason")
         # A second company is left out: the service's briefing says that one.
@@ -1903,7 +1926,7 @@ def saving_status(root: Path, client: str, session: str) -> dict:
     return result
 
 
-def spool_status(root: Path, client: str, session: str, *, owner: str | None = None) -> dict:
+def spool_status(root: Path, client: str, session: str) -> dict:
     """Inspect a known private spool without creating it or reading event bodies."""
     path = root / f"{client}-{session}.sqlite3"
     try:
@@ -1939,25 +1962,6 @@ def spool_status(root: Path, client: str, session: str, *, owner: str | None = N
             result["conversation_paused"] = True
         if state.get("fork_pending") or state.get("recheck"):
             result["pending_verification"] = True
-        if (
-            owner
-            and state.get("phase") == "capturing"
-            and not result.get("pending_verification")
-            and state.get("context_boundary_version") == CONTEXT_BOUNDARY_VERSION
-        ):
-            current = db.execute(
-                """SELECT s.context,d.status,d.last_saved_at FROM segments s
-                   LEFT JOIN delivery d ON d.segment=s.id
-                   WHERE s.id=? AND s.owner=? AND s.retired=0""",
-                (state.get("segment"), owner),
-            ).fetchone()
-            if current and current["status"] in (None, "accepted"):
-                result["report"] = {
-                    "capture_state": "saved" if current["last_saved_at"] else "active",
-                    "capture_company": current["context"],
-                }
-        if owner:
-            return result  # Briefing needs no delivery history or queue counts.
         rows = db.execute(
             """SELECT s.context,d.status,d.last_attempt_at,d.last_saved_at,
                       (SELECT count(*) FROM events e WHERE e.segment=s.id) AS queued_events

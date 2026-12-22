@@ -53,12 +53,7 @@ def drop_held(db, state: dict, *, abandon: bool = False) -> None:
 
     `abandon` also stops the conversation holding later turns.
     """
-    held = state.pop("held_turns", [])
-    if held:
-        # The turns after the fork point are gone, so the next saved turn no
-        # longer follows it directly.
-        state["fork_parent"] = None
-    for turn in held:
+    for turn in state.pop("held_turns", []):
         db.execute(
             "DELETE FROM events WHERE segment IS NULL AND turn_group=?",
             (turn["group"],),
@@ -103,7 +98,6 @@ def block(db, state: dict, reason: str) -> None:
         candidate_segment=None,
         candidate_scope=None,
         tail=None,
-        fork_parent=None,
         title="",
         title_segment=None,
     )
@@ -222,9 +216,14 @@ def record_context_use(db, state: dict, context_id: int) -> None:
 
 
 def discard_conversation(db, state: dict, reason: str) -> None:
-    """Stop for good and erase every unsent byte; accepted server rows remain."""
+    """Stop for good and erase every unsent byte; accepted server rows remain.
+
+    So do their anchors, which hold identities only: a later fork still follows
+    the last turn that was saved.
+    """
     state["capture_stopped"] = True
-    for table in ("events", "anchors", "batches"):
+    db.execute("DELETE FROM anchors WHERE segment IS NULL OR event_id IN (SELECT id FROM events)")
+    for table in ("events", "batches"):
         db.execute(f"DELETE FROM {table}")
     db.execute("UPDATE segments SET retired=1,title=''")
     state.pop("images", None)
@@ -292,7 +291,6 @@ def apply_item(
         state.pop("blocked_reason", None)
         if state.get("phase") == "awaiting_attribution":
             state["tail"] = None
-            state["fork_parent"] = None
         # A later turn can never authorise an earlier unmarked one. Turns held
         # for the conversation's first company each carried their own marker.
         held = [turn["group"] for turn in state.get("held_turns", [])]
@@ -315,6 +313,8 @@ def apply_item(
         )
     if item["kind"] == "unknown_boundary":
         block(db, state, "unproven_boundary")
+        # The discarded turns may include the one this branch started from.
+        state["fork_parent"] = None
         return
     marker = item.get("marker") if item["kind"] == "attribution" else None
     if marker:
@@ -380,7 +380,7 @@ def apply_item(
             # Sharing is off or the key changed: none of the held turns can
             # be attributed either.
             drop_held(db, state)
-            state.update(segment=None, tail=None, fork_parent=None, title="", title_segment=None)
+            state.update(segment=None, tail=None, title="", title_segment=None)
             # An explicit disabled scope is not an upload backlog. Only its
             # current provisional user row is removed, never acknowledged work.
             db.execute(

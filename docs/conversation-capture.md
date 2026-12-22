@@ -270,8 +270,8 @@ or server-authenticated evidence of a successful tool write.
 ### Forks
 
 A fork saves as a branch of its parent. It uploads only the turns after the
-copied history, and its first event names the parent's last shared event as
-`capture.parent`, so Pensieve shows the parent's history above it without a
+copied history, and its first event names the last saved event it still holds
+as `capture.parent`, so Pensieve shows the shared history above it without a
 second copy. The hosts make forks in three ways, all handled by
 `capture_fork.py`:
 
@@ -294,11 +294,31 @@ proven before anything is saved:
 - With installation proof, the helper registers a placed fork at
   [`POST /hooks/fork`](hook-protocol.md) even with local evidence. Otherwise
   the service could keep returning a marker with no destination. The service
-  can confirm the company when the local spool is gone. Without a retained
-  anchor the new turns stand alone.
+  can confirm the company when the local spool is gone. When neither knows the
+  parent, a complete copied history (Claude's: it opens with a prompt and was
+  never compacted) is its own proof; anything less stays pending.
+
+**Which turn it follows.** The nearest saved one before the fork point, so a
+last turn that was never uploaded costs the branch that turn, not its history:
+
+- Each fork keeps the saved events it inherited (`inherited` in its spool), so
+  rewinding a rewind to before its own turns follows the original conversation.
+- A conversation that stopped saving keeps the anchors of what Pensieve had
+  accepted, so a fork of it still follows them. Events it never sent are
+  erased and never named.
+- Codex names only the ordinal it forked at. Turns it had rolled back by then
+  are not in the window, so only events after the last `thread_rolled_back`
+  count. Where the parent's transcript cannot be read, only an event at the
+  exact fork point does.
+- With no such event the new turns stand alone.
+
+**A paused parent.** A fork of a conversation whose member paused it starts
+paused, says so once, and saves only after its own resume command. The parent's
+pause is read once, when the fork is first seen: pausing or resuming either
+conversation later leaves the other alone.
 
 A switch on the parent **after** the last copied event need not stop the
-child. The plugin requires an ordered switch, a matching local anchor and a
+child. The plugin requires an ordered switch, a local anchor before it and a
 compatible copied window. It sends that exact event ID for confirmation by
 the service under the same account. An unordered subagent switch cannot
 establish such a boundary. A second company in the inherited window or new

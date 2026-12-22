@@ -9,13 +9,17 @@ parent's last shared one, and never uploads an inherited turn again.
 The proof is the parent's own record: its spool here, read with the current
 exposure parser, or else Pensieve's record of the parent's one company. The
 fork's copied history and the parent's unread tail are read again as well, so
-nothing the window holds is taken on trust. Any doubt refuses the fork.
+nothing the window holds is taken on trust. Without either record, a complete
+copied history (Claude's) is its own proof. Any doubt refuses the fork.
+
+The branch point is the last *saved* event the fork still holds, whichever
+ancestor saved it. Each fork keeps the saved events it inherited (`inherited`),
+so a fork of a fork finds them without walking back through its ancestors.
 """
 
 from __future__ import annotations
 
 import copy
-import json
 import os
 import sqlite3
 import stat
@@ -152,7 +156,11 @@ def parent_offsets(path: Path, deadline: float) -> dict[str, int]:
 
 
 def claude_prefix(handle, known: dict, session: str, parent: str, deadline: float):
-    """Where the copied history ends, the parent offsets it covers and its companies.
+    """Where the copied history ends, what it covers, its companies and its completeness.
+
+    `shared` pairs each copied record's place here with its place in the
+    parent. A complete history opens with a prompt and was never compacted, so
+    it shows everything the window was given.
 
     A copied record keeps its parent's record id, so the fork's own turns begin
     at the first id the parent never wrote. None may be copied after that: a
@@ -160,6 +168,7 @@ def claude_prefix(handle, known: dict, session: str, parent: str, deadline: floa
     """
     handle.seek(0)
     shared, used, adapter, boundary = [], set(), {}, None
+    opened, compacted = None, False
     for offset, line in complete_lines(handle, deadline):
         record = json_object(line)
         if record is None:
@@ -175,14 +184,20 @@ def claude_prefix(handle, known: dict, session: str, parent: str, deadline: floa
                 raise ForkRefused("inherited_history")
             continue
         if inherited:
-            shared.append(known[record["uuid"]])
+            shared.append((offset, known[record["uuid"]]))
+        if opened is None and record.get("type") in {"user", "assistant"}:
+            opened = record["type"]
+        compacted |= bool(record.get("isCompactSummary")) or (
+            record.get("subtype") == "compact_boundary"
+        )
         used |= record_contexts(record, "claude", session, parent, adapter)
     if not shared:
         # Claude may have written only the derived-from header so far.
         if boundary is None:
             raise ForkPending
         raise ForkRefused("inherited_history")
-    return handle.tell() if boundary is None else boundary, shared, used
+    end = handle.tell() if boundary is None else boundary
+    return end, shared, used, opened == "user" and not compacted
 
 
 def codex_prefix(handle, session: str, parent: str, deadline: float, boundary: int):
@@ -218,20 +233,34 @@ def parent_spool(root: Path, client: str, parent: str):
     return db
 
 
+def spool_state(db) -> dict:
+    row = db.execute("SELECT body FROM state WHERE id=1").fetchone()
+    return (json_object(row[0]) if row else None) or {}
+
+
+def parent_paused(root: Path, client: str, parent: str) -> bool:
+    """Whether the member has paused saving on the conversation this one continues."""
+    try:
+        spool = parent_spool(root, client, parent)
+        if spool is None:
+            return False
+        with closing(spool) as db:
+            return bool(spool_state(db).get("conversation_paused"))
+    except sqlite3.OperationalError:
+        raise ForkPending from None  # The parent's own hook holds its spool.
+    except sqlite3.DatabaseError:
+        return False
+
+
 def vouched(db, client: str, parent: str, deadline: float) -> tuple[dict, set] | None:
     """The parent's state and companies, when its spool observed its whole history.
 
     A spool read by an older parser, stopped, or reset cannot vouch. What the
     parent wrote after its last hook is read here, since the fork may hold it.
     """
-    row = db.execute("SELECT body FROM state WHERE id=1").fetchone()
-    try:
-        state = json.loads(row[0]) if row else None
-    except ValueError:
-        return None
+    state = spool_state(db)
     if (
-        not isinstance(state, dict)
-        or state.get("context_boundary_version") != CONTEXT_BOUNDARY_VERSION
+        state.get("context_boundary_version") != CONTEXT_BOUNDARY_VERSION
         or type(state.get("offset")) is not int
         or not isinstance(state.get("path"), str)
     ):
@@ -263,33 +292,81 @@ def vouched(db, client: str, parent: str, deadline: float) -> tuple[dict, set] |
     return state, used
 
 
-def branch_point(db, client: str, parent: str, shared: list, header: dict) -> dict | None:
-    """The parent's last saved event the fork still holds, with the scope it was saved under.
+def saved_points(db, parent: str, *, trusted: bool) -> tuple[dict, dict]:
+    """The saved events the parent wrote, and those it inherited, by place in its record.
 
-    Unknown stays unknown: no anchor means no link, never the parent's latest turn.
+    Queued events count only while the parent is `trusted` to upload them.
     """
-    if client == "codex":
-        end = header.get("forked_from_ordinal_exclusive")
-        if type(end) is not int or end <= 0:
-            return None
-        wanted, held = end - 1, None
-    else:
-        wanted, held = max(shared), set(shared)
-    rows = db.execute(
-        "SELECT a.ordinal,a.event_id,s.owner,s.context,s.generation "
-        "FROM anchors a JOIN segments s ON s.id=a.segment "
-        "WHERE a.ordinal<=? AND s.retired=0 ORDER BY a.ordinal DESC",
-        (wanted,),
-    )
-    for row in rows:
-        if client == "codex" and row["ordinal"] != wanted:
-            return None
-        if held is None or row["ordinal"] in held:
-            return {
-                "reference": {"host_conversation_id": parent, "event_id": row["event_id"]},
-                "scope": [row["owner"], row["context"], row["generation"]],
-            }
-    return None
+    tables = {name for (name,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    own, inherited = {}, {}
+    if {"anchors", "segments", "events"} <= tables:
+        for row in db.execute(
+            "SELECT a.ordinal,a.event_id,s.owner,s.context,s.generation "
+            "FROM anchors a JOIN segments s ON s.id=a.segment"
+            + ("" if trusted else " WHERE a.event_id NOT IN (SELECT id FROM events)")
+        ):
+            own[row["ordinal"]] = [parent, *tuple(row)[1:]]
+    if "inherited" in tables:
+        for row in db.execute(
+            "SELECT ordinal,host,event_id,owner,context,generation FROM inherited"
+        ):
+            inherited[row["ordinal"]] = list(row)[1:]
+    return own, inherited
+
+
+def last_rollback(path: Path, end: int, deadline: float) -> int | None:
+    """The last ordinal before `end` at which Codex discarded turns, -1 for none.
+
+    None when the parent's transcript cannot say in time.
+    """
+    last = -1
+    try:
+        with open_private(path) as handle:
+            for _offset, line in complete_lines(handle, deadline):
+                if b"thread_rolled_back" not in line:
+                    continue
+                record = json_object(line) or {}
+                payload = record.get("payload")
+                if not isinstance(payload, dict) or payload.get("type") != "thread_rolled_back":
+                    continue
+                if type(record.get("ordinal")) is not int:
+                    return None
+                if record["ordinal"] < end:
+                    last = record["ordinal"]
+    except (OSError, ForkPending):
+        return None
+    return last
+
+
+def codex_points(own: dict, inherited: dict, path: Path | None, end, deadline: float) -> dict:
+    """The saved events still in the window of a Codex fork taken at `end`.
+
+    Codex copies no history, only the ordinal it forked at. Turns it had rolled
+    back by then are not in the window, and nothing says how many went, so only
+    events after the last rollback count. Where that cannot be read, only an
+    event at the exact fork point does.
+    """
+    if type(end) is not int or end <= 0:
+        return {}
+    rollback = last_rollback(path, end, deadline) if path else None
+    if rollback is None:
+        return {end - 1: own[end - 1]} if end - 1 in own else {}
+    kept = {at: point for at, point in own.items() if rollback < at < end}
+    if rollback < 0:
+        kept = {at: point for at, point in inherited.items() if at < end} | kept
+    return kept
+
+
+def branch_link(point: list) -> dict:
+    """What a branch's first saved event names, and the scope it must be saved under."""
+    host, event, *scope = point
+    return {"reference": {"host_conversation_id": host, "event_id": event}, "scope": scope}
+
+
+def parent_record(db) -> Path | None:
+    """The transcript the parent's spool was reading."""
+    path = spool_state(db).get("path") if db else None
+    return Path(path) if isinstance(path, str) else None
 
 
 def fork_endpoint(upload_endpoint: str) -> str:
@@ -374,11 +451,24 @@ def prove_fork(
                     continue
             else:
                 raise ForkPending
-            offset, shared, used = claude_prefix(handle, known, session, parent, deadline)
+            offset, shared, used, complete = claude_prefix(handle, known, session, parent, deadline)
         else:
-            shared = []
+            shared, complete = [], False
             offset, used = codex_prefix(handle, session, parent, deadline, boundary)
-        link = branch_point(db, client, parent, shared, header) if local else None
+        try:
+            own, inherited = saved_points(db, parent, trusted=bool(local)) if db else ({}, {})
+        except sqlite3.OperationalError:
+            raise ForkPending from None
+        if client == "claude":
+            points = inherited | own
+            kept = {here: points[there] for here, there in shared if there in points}
+            newest = max(kept, default=None)
+        else:
+            end = header.get("forked_from_ordinal_exclusive")
+            kept = codex_points(own, inherited, parent_record(db), end, deadline)
+            # Its own turns come after everything the parent inherited.
+            newest = max(own.keys() & kept.keys() or kept, default=None)
+        link = branch_link(kept[newest]) if newest is not None else None
         prefix_event = None
         if local:
             state, companies = local
@@ -388,13 +478,8 @@ def prove_fork(
                 first = state["contexts_used"][0]
                 if not link or link["scope"][1] != first or used - {first}:
                     raise ForkRefused("multiple_contexts")
-                # branch_point requires the exact native ordinal on Codex.
-                end = (
-                    max(shared)
-                    if client == "claude"
-                    else header["forked_from_ordinal_exclusive"] - 1
-                )
-                if end >= state["second_company_ordinal"]:
+                last = max(there for _here, there in shared) if client == "claude" else end - 1
+                if last >= state["second_company_ordinal"]:
                     raise ForkRefused("multiple_contexts")
                 used.add(first)
                 prefix_event = link["reference"]["event_id"]
@@ -423,7 +508,7 @@ def prove_fork(
                 raise ForkPending
             if company is not None:
                 used.add(company)
-            elif not local or prefix_event:
+            elif prefix_event or not (local or complete):
                 raise ForkPending
         elif not local or prefix_event:
             raise ForkPending
@@ -433,6 +518,7 @@ def prove_fork(
         "offset": offset,
         "contexts": sorted(used),
         "fork_parent": link,
+        "inherited": kept,
         "parent_path": local[0]["path"] if local else str(path.with_name(parent + ".jsonl")),
         "subagent_offsets": (local[0].get("subagent_offsets") or {}) if local else {},
     }

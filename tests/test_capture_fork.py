@@ -135,7 +135,8 @@ def test_a_fork_awaits_evidence_without_uploading(tmp_path, monkeypatch):
     [
         (("company", 497), None),
         (("stopped", None), "multiple_contexts"),
-        (("unknown", None), "pending"),
+        # The complete copied history is its own proof.
+        (("unknown", None), None),
     ],
 )
 def test_without_a_parent_spool_pensieves_record_of_the_parent_decides(
@@ -155,9 +156,7 @@ def test_without_a_parent_spool_pensieves_record_of_the_parent_decides(
     fork_hook("UserPromptSubmit", cfg, state, fork_path)
     fork_hook("Stop", cfg, state, fork_path)
     assert asked[0] == ("claude", FORK, SESSION)
-    if reason == "pending":
-        assert saved(calls) == [] and spool(state)["fork_pending"]
-    elif reason:
+    if reason:
         assert saved(calls) == []
         assert spool(state)["blocked_reason"] == reason
     else:

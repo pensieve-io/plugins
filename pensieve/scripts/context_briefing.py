@@ -53,7 +53,7 @@ MARKER_ENDPOINT = "https://mcp.pensieve.uk/hooks/marker"
 # can ask an older installation to update its plugin.
 HOOK_REVISION = 3
 # Fields an older service, whose request model forbids unknown fields, refuses.
-OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "capture_stopped", "capture_state", "capture_company")
+OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "not_saving")
 STOP_REASON = re.compile(r"[a-z_]{1,50}")
 BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
@@ -335,8 +335,13 @@ def failure(event: str, client: str, session: str | None, reason: str = "") -> d
     }
 
 
-def capture_report(client: str, session: str, owner: str) -> dict:
-    """Only report active capture for a verified local segment of this account."""
+def not_saving(client: str, session: str, started_here: bool, last: str | None) -> str | None:
+    """Why this machine is not saving the conversation, or None while nothing is wrong.
+
+    Only what this machine knows: sharing choices and a second company used
+    through a tool are the service's to say. A spool that cannot be read this
+    moment (its own hook may be writing it) leaves the `last` answer standing.
+    """
     import sqlite3
 
     from capture_pause import is_paused
@@ -344,21 +349,24 @@ def capture_report(client: str, session: str, owner: str) -> dict:
 
     root = Path(os.environ.get("PENSIEVE_CAPTURE_STATE", str(STATE_PATH)))
     if is_paused(root):
-        return {"capture_state": "paused"}
+        return "paused"
     try:
-        spool = spool_status(root, client, session, owner=owner)
+        spool = spool_status(root, client, session)
     except (OSError, ValueError, sqlite3.DatabaseError):
-        return {"capture_state": "unconfirmed"}
+        return last
     if spool.get("stopped"):
         reason = spool.get("blocked_reason")
-        return {
-            "capture_stopped": reason
-            if isinstance(reason, str) and STOP_REASON.fullmatch(reason)
-            else "stopped"
-        }
+        return reason if isinstance(reason, str) and STOP_REASON.fullmatch(reason) else "stopped"
     if spool.get("conversation_paused"):
-        return {"capture_state": "paused"}
-    return spool.get("report", {"capture_state": "unconfirmed"})
+        return "paused"
+    # A conversation that starts normally has a spool by its first prompt. One
+    # without is a rewind, or began before the plugin: the capture hook running
+    # beside this one is only now finding out which.
+    if spool.get("pending_verification") or (
+        spool.get("status") == "not_started" and not started_here
+    ):
+        return "verifying"
+    return None
 
 
 def run_hook(
@@ -461,7 +469,11 @@ def run_hook(
         body["hook_revision"] = HOOK_REVISION
         # Read as late as possible: on a conversation's first prompt the capture
         # hook, which runs beside this one, is what records the stop.
-        body.update(capture_report(client, session, profile["user_id"]))
+        started_here = event == "SessionStart" and source in {None, "", "startup", "clear"}
+        reason = not_saving(client, session, started_here, state.get("not_saving"))
+        state["not_saving"] = reason
+        if reason:
+            body["not_saving"] = reason
         code, result = request(endpoint, key, body)
         remaining = started + HOOK_BUDGET_SECONDS - time.monotonic()
         legacy = code == 422 and remaining >= MIN_RETRY_SECONDS
@@ -490,12 +502,12 @@ def run_hook(
                 and isinstance(output.get("additionalContext", ""), str)
                 and output.get("hookEventName") == event
             ):
-                if legacy and output and "additionalContext" in output:
-                    # A pre-status service can still ground the agent. Its optional
-                    # link trailer is based on consent alone.
+                if legacy and reason and output and "additionalContext" in output:
+                    # A service that cannot be told still grounds the agent, but
+                    # links the conversation on the strength of consent alone.
                     output["additionalContext"] = re.sub(
                         r"(?m)^This conversation is being saved to Pensieve as [^\n]+",
-                        "Transcript saving is unconfirmed. Do not cite a conversation link.",
+                        "This conversation's transcript is not being saved. Do not cite a link to it.",
                         output["additionalContext"],
                     )
                 if available:

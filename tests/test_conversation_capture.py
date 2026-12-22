@@ -463,17 +463,17 @@ def test_upgrade_keeps_legacy_outbox_exact_and_does_not_enrich_old_turn(tmp_path
 
 
 @pytest.mark.parametrize(
-    "scope,endpoint,linked",
+    "scope,endpoint,shared",
     [
-        ("same", 4, True),
-        ("same", 6, True),
-        # No saved event sits at this ordinal: unknown ancestry is never guessed.
-        ("same", 5, False),
-        ("other", 4, False),
+        ("same", 4, 1),
+        ("same", 6, 2),
+        # No saved event sits right before this point: the last one before it is shared.
+        ("same", 5, 1),
+        ("other", 4, None),
     ],
 )
 def test_codex_fork_saves_its_own_turns_as_a_branch_of_one_company(
-    tmp_path, monkeypatch, scope, endpoint, linked
+    tmp_path, monkeypatch, scope, endpoint, shared
 ):
     path, cfg, state, calls, run = setup(tmp_path, monkeypatch)
     answer = assistant()
@@ -531,10 +531,10 @@ def test_codex_fork_saves_its_own_turns_as_a_branch_of_one_company(
     else:
         assert [event["content"] for event in branch] == ["Fork prompt", "Fork answer"]
         assert stopped is None
-        expected = source_events[1 if endpoint == 4 else 2]["event_id"]
-        assert branch[0]["capture"].get("parent") == (
-            {"host_conversation_id": SESSION, "event_id": expected} if linked else None
-        )
+        assert branch[0]["capture"]["parent"] == {
+            "host_conversation_id": SESSION,
+            "event_id": source_events[shared]["event_id"],
+        }
     # The source remains independently resumable and is never relinked to the fork.
     append(path, user("Original continues"), hook_record(), assistant("Original answer"))
     run()

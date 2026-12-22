@@ -392,10 +392,9 @@ and does not trigger repeated prompts. After either choice, change sharing direc
 Normal hooks finish setup and retry authorised uploads. When a plugin joins an
 existing conversation, it can verify the earlier history locally and save future
 turns. It never imports those earlier turns. Forks and rewinds share their
-parent's history when an exact saved event identifies where they branched.
-The agent gets a link only after the plugin confirms capture in that company.
-A saved conversation is
-also linked to the commits, pushes and pull requests its agent makes. Saved transcripts remain until
+parent's history from the last saved turn before the point they branched. A fork
+of a paused conversation starts paused. The agent gets no link to a conversation
+this machine is not saving. A saved conversation is also linked to the commits, pushes and pull requests its agent makes. Saved transcripts remain until
 explicitly deleted.
 
 The MCP manifest embeds the same private header helper for Codex, whose HTTP
