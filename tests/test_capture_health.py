@@ -69,7 +69,7 @@ def transport(monkeypatch):
                 raise HTTPError(request.full_url, code, "fixture", {}, stream)
             raise failure
 
-    monkeypatch.setattr(capture, "build_opener", lambda *args: Opener())
+    monkeypatch.setattr(capture, "opener", Opener)
     return response
 
 

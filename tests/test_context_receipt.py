@@ -264,7 +264,7 @@ def test_fixed_endpoint_and_explicit_loopback_fixture_are_supported(endpoint):
     assert receipt.checked_endpoint(endpoint) == endpoint
 
 
-def test_receipt_sends_only_token_and_operation_with_timeout_and_no_redirects(monkeypatch):
+def test_receipt_sends_only_token_and_operation_with_timeout(monkeypatch):
     calls = []
 
     class Response:
@@ -281,13 +281,7 @@ def test_receipt_sends_only_token_and_operation_with_timeout_and_no_redirects(mo
             calls.append((request, timeout))
             return Response()
 
-    def opener(*handlers):
-        assert isinstance(handlers[0], receipt.ProxyHandler)
-        assert handlers[0].proxies == {}
-        assert isinstance(handlers[1], receipt.NoRedirects)
-        return Opener()
-
-    monkeypatch.setattr(receipt, "build_opener", opener)
+    monkeypatch.setattr(receipt, "opener", Opener)
     assert receipt.send_receipt(TOKEN, "ack")
     request, timeout = calls[0]
     assert request.full_url == receipt.DELIVERY_ENDPOINT
@@ -296,10 +290,6 @@ def test_receipt_sends_only_token_and_operation_with_timeout_and_no_redirects(mo
     assert request.get_header("User-agent") == receipt.USER_AGENT
     assert not request.get_header("User-agent").startswith("Python-urllib")
     assert timeout == 2
-    assert (
-        receipt.NoRedirects().redirect_request(None, None, 302, None, None, "https://evil.invalid")
-        is None
-    )
 
 
 @pytest.mark.parametrize(
@@ -318,7 +308,7 @@ def test_unaccepted_receipt_reports_only_the_failure_class_on_stderr(
         def open(self, request, timeout):
             raise failure()
 
-    monkeypatch.setattr(receipt, "build_opener", lambda *handlers: Opener())
+    monkeypatch.setattr(receipt, "opener", Opener)
     assert receipt.send_receipt(TOKEN, "ack") is False
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -341,7 +331,7 @@ def test_accepted_receipt_writes_nothing(monkeypatch, capsys):
         def open(self, request, timeout):
             return Response()
 
-    monkeypatch.setattr(receipt, "build_opener", lambda *handlers: Opener())
+    monkeypatch.setattr(receipt, "opener", Opener)
     assert receipt.send_receipt(TOKEN, "ack") is True
     assert capsys.readouterr() == ("", "")
 

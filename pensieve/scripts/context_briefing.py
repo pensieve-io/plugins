@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import Request
 
 from capture_config import (
     CONFIG_PATH,
@@ -36,7 +36,7 @@ from context_receipt import (
     latest_receipt,
     send_receipt,
 )
-from hook_proxy import proxies
+from hook_http import opener
 from plugin_connection import (
     CONNECTION_ENDPOINT,
     ServiceUnreachable,
@@ -62,11 +62,6 @@ BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
 # OAuth then pairs it. Cloud sessions' connectors never send the plugin header.
 CLAIM_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-claim"
-
-
-class NoRedirects(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 MAX_RESPONSE_BYTES = 32 * 1024
@@ -136,9 +131,8 @@ def request(
         headers=headers,
         method="POST",
     )
-    opener = build_opener(ProxyHandler(proxies()), NoRedirects())
     try:
-        with opener.open(req, timeout=timeout) as response:
+        with opener().open(req, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 return "invalid_response", None

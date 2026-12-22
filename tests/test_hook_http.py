@@ -1,4 +1,4 @@
-"""Hooks reach Pensieve directly, except from a cloud session that has only its proxy."""
+"""Hooks reach Pensieve directly, except from a cloud session, which uses its own proxy."""
 
 import socket
 import threading
@@ -8,7 +8,7 @@ import capture_protocol
 import context_briefing
 import context_receipt
 import conversation_capture
-import hook_proxy
+import hook_http
 import plugin_connection
 import pytest
 
@@ -76,7 +76,7 @@ def test_a_members_own_machine_never_uses_a_proxy(monkeypatch, remote):
         monkeypatch.delenv("CLAUDE_CODE_REMOTE", raising=False)
     else:
         monkeypatch.setenv("CLAUDE_CODE_REMOTE", remote)
-    assert hook_proxy.proxies() == {}
+    assert hook_http.proxies() == {}
 
 
 def test_a_cloud_session_without_a_proxy_connects_directly(monkeypatch):
@@ -84,7 +84,13 @@ def test_a_cloud_session_without_a_proxy_connects_directly(monkeypatch):
     for name in ("HTTPS_PROXY", "https_proxy"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:8080")
-    assert hook_proxy.proxies() == {}
+    assert hook_http.proxies() == {}
+
+
+def test_a_redirect_is_never_followed():
+    handler = hook_http.NoRedirects()
+    assert handler.redirect_request(None, None, 302, None, None, "https://evil.invalid") is None
+    assert any(type(h) is hook_http.NoRedirects for h in hook_http.opener().handlers)
 
 
 def test_an_unreachable_service_is_named_in_the_briefing(cloud_proxy, tmp_path):

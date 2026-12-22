@@ -205,9 +205,10 @@ it does not authorise access to company data.
 
 Every hook request connects directly and ignores the shell's proxy settings, so
 a key or transcript never reaches a proxy the environment happens to name. The
-one exception (`hook_proxy.py`) is a Claude Code cloud session
-(`CLAUDE_CODE_REMOTE=true`), whose `HTTPS_PROXY` is its only way out: a direct
-connection there fails to resolve the host. That proxy re-terminates TLS under
+one exception (`hook_http.py`) is a Claude Code cloud session
+(`CLAUDE_CODE_REMOTE=true`), whose `HTTPS_PROXY` follows the environment's
+allowed hosts; a direct connection keeps the rules the machine started with, so
+it fails when the host was allowed during the session. That proxy re-terminates TLS under
 the CA the session trusts. When an unpaired installation gets no answer at all,
 the briefing says the service is unreachable instead of asking for a tool call.
 
