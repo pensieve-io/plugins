@@ -186,6 +186,13 @@ def run_probe(
                 self.end_headers()
                 self.wfile.write(payload)
                 return
+            if self.path == "/hooks/fork":
+                assert self.headers.get("Authorization") == "Bearer " + CAPTURE_KEY
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"parent":"company","context_id":497}')
+                return
             if self.path == "/hooks/briefing":
                 assert self.headers.get("Authorization") == "Bearer " + CAPTURE_KEY
                 append(output / "briefings.jsonl", request)
@@ -484,7 +491,7 @@ def run_probe(
     capture_checks = {}
     if capture:
         # A hook may also drain an older tracked spool. Judge only the native
-        # conversation exercised by this invocation, including refused forks.
+        # conversation exercised by this invocation.
         capture_attempts = [
             attempt
             for attempt in capture_attempts
@@ -561,7 +568,19 @@ def run_probe(
                 }
                 for previous, current in zip(ordered, ordered[1:])
             )
-        if fork or context_switch:
+        if fork:
+            # A fork saves as a branch: only its own turn uploads, under its own
+            # identity, and its first event names the source's last shared event.
+            first = min(captured, key=lambda event: event["sequence"])
+            parent = first["capture"].get("parent", {})
+            capture_checks["distinct_fork_identity"] = next(iter(thread_ids)) != fork
+            capture_checks["fork_branches_from_its_source"] = parent.get(
+                "host_conversation_id"
+            ) == fork and str(parent.get("event_id", "")).startswith(f"codex:{fork}:")
+            capture_checks["inherited_turns_never_reuploaded"] = (
+                sum(event["kind"] == "user" for event in captured) == 1
+            )
+        if context_switch:
             for key in (
                 "prompt_and_answer_captured",
                 "retry_identical_bytes",
@@ -570,15 +589,12 @@ def run_probe(
             ):
                 capture_checks.pop(key)
             capture_checks["unsafe_conversation_never_uploaded"] = not capture_attempts
-            if fork:
-                capture_checks["distinct_fork_identity"] = next(iter(thread_ids)) != fork
-            if context_switch:
-                targets = [
-                    call["arguments"].get("context_id") for call in calls if call["name"] == "read"
-                ]
-                capture_checks["explicit_company_calls"] = targets == (
-                    [497, 12] if context_switch == "code-mode" else [12]
-                )
+            targets = [
+                call["arguments"].get("context_id") for call in calls if call["name"] == "read"
+            ]
+            capture_checks["explicit_company_calls"] = targets == (
+                [497, 12] if context_switch == "code-mode" else [12]
+            )
         elif resume:
             first = min(captured, key=lambda event: event["sequence"])
             capture_checks["resumed_parent"] = (

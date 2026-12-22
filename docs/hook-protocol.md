@@ -26,15 +26,23 @@ agent's branch arrive after a shell command instead, through
 [branch recall](#branch-recall).
 
 Every briefing also sends `hook_revision`, an integer (`HOOK_REVISION` in
-`context_briefing.py`, currently 2). It is bumped whenever hook behaviour the
+`context_briefing.py`, currently 3). It is bumped whenever hook behaviour the
 service relies on changes, such as a new request field or hook; a service whose
 minimum is higher adds one line to the briefing asking the member to update the
 plugin. A service older than `hook_revision` refuses unknown fields with 422, so
-on a 422 the script asks once more in the same hook run without it, keeping
-`client`, `session_id`, `event`,
-`delivery_id`, `force_refresh`, `source` and `turn_id`. The retry uses the
-remainder of a 9-second budget inside the 10-second hook timeout, and is skipped
-when less than half a second remains.
+on a 422 the script retries once within its budget without the optional
+fields. If this machine is not saving the conversation, it also replaces the
+older service's saving claim in the reply.
+
+`not_saving` is why this machine is not saving the conversation, a bounded
+reason name read from the private spool just before asking. It is absent while
+nothing is wrong, so a healthy conversation has its link from the first prompt
+and its briefing never changes as uploads land. `paused` (either kind of pause)
+and a permanent stop such as `unproven_start` have the service explain it and
+withhold both the link and the consent marker. `verifying` means the history a
+fork or a late start inherited is still being checked: the link waits, and the
+marker stays so verification can finish. A spool that is busy leaves the last
+answer standing. The service stores none of it.
 
 The HTTP response is hook JSON containing `hookSpecificOutput.hookEventName`
 and `hookSpecificOutput.additionalContext`. A root-rendering fallback also sets
@@ -244,6 +252,17 @@ attempt takes at most one second and half the hook's remaining budget. The
 helper refuses a marker whose consent generation differs from the
 conversation's newest marker for the same account and company. See
 [a turn whose briefing failed](conversation-capture.md#a-turn-whose-briefing-failed).
+
+A placed fork registers its company with
+`POST https://mcp.pensieve.uk/hooks/fork` using installation proof and
+`{"client", "session_id", "parent_id"}`. To verify a rewind before a later
+company switch it also sends `prefix_event`, the exact retained predecessor.
+The service returns `{"parent":"company","context_id":N}` after registration,
+`{"parent":"stopped"}` for an incompatible window, or `{"parent":"unknown"}`
+without a confirmed parent. Missing proof, refused or unavailable requests,
+and unverified history wait for a later hook. Each call takes at most one
+second and half the hook's remaining budget. See
+[forks](conversation-capture.md#forks).
 
 Command capture hooks establish a baseline at `SessionStart`, checkpoint at
 `UserPromptSubmit` and `Stop`, and attempt a bounded flush at `SessionEnd`.

@@ -85,6 +85,10 @@ class ModelStub(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         body = json.loads(raw)
+        if self.path == "/hooks/fork":
+            assert self.headers.get("Authorization") == "Bearer " + CAPTURE_KEY
+            self.reply_json({"parent": "company", "context_id": 497})
+            return
         if self.path == "/hooks/briefing":
             assert self.headers.get("Authorization") == "Bearer " + CAPTURE_KEY
             self.briefing_requests.append(body)
@@ -679,6 +683,11 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                 fork_events = [
                     event for event in captured if event["content"] == "Synthetic fork prompt."
                 ]
+                fork_session = next(
+                    case["briefings"][0]["session_id"]
+                    for case in report["cases"]
+                    if case["case"] == "fork"
+                )
                 interrupted_turns = {
                     event["capture"]["turn_id"]
                     for event in captured
@@ -698,14 +707,19 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                             for event in captured
                             if event["kind"] in {"tool_call", "tool_result"}
                         ),
-                        "fork_never_captured": not fork_events
+                        # A fork saves as a branch: only its own turn uploads, under
+                        # its own identity, linked to the source's last shared event.
+                        "fork_saved_as_a_branch": [event["kind"] for event in fork_events]
+                        == ["user"]
+                        and fork_events[0]["capture"].get("parent", {}).get("host_conversation_id")
+                        == session
                         and all(
-                            body["host_conversation_id"]
-                            != next(
-                                case["briefings"][0]["session_id"]
-                                for case in report["cases"]
-                                if case["case"] == "fork"
-                            )
+                            sum(event["kind"] == "user" for event in body["events"]) <= 1
+                            for body in accepted.values()
+                            if body["host_conversation_id"] == fork_session
+                        )
+                        and any(
+                            body["host_conversation_id"] == fork_session
                             for body in accepted.values()
                         ),
                         "interruption_never_marked_complete": len(interrupted_turns) == 1

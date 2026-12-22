@@ -11,6 +11,12 @@ def no_live_onboarding(monkeypatch):
     monkeypatch.setattr("capture_onboarding.open_page", lambda url: None)
 
 
+@pytest.fixture(autouse=True)
+def no_live_spools(monkeypatch, tmp_path):
+    # The briefing hook reads the conversation's spool; never the member's own.
+    monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(tmp_path / "no-live-spools"))
+
+
 @pytest.fixture
 def isolated_git(monkeypatch, tmp_path):
     # The member's own git configuration (signing, hooks, templates) never applies.

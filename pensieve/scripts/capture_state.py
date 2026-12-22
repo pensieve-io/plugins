@@ -81,7 +81,8 @@ def may_hold(state: dict, configured: dict, marker: dict, offset: int) -> bool:
     ):
         return False
     if context is None:
-        return not state.get("contexts_used")
+        # A fork starts with its parent's company, which is not yet its own choice.
+        return state.get("contexts_used", []) == state.get("inherited_contexts", [])
     return marker["capture_generation"] is None and marker.get("consent") == "unknown"
 
 
@@ -97,7 +98,6 @@ def block(db, state: dict, reason: str) -> None:
         candidate_segment=None,
         candidate_scope=None,
         tail=None,
-        fork_parent=None,
         title="",
         title_segment=None,
     )
@@ -216,9 +216,14 @@ def record_context_use(db, state: dict, context_id: int) -> None:
 
 
 def discard_conversation(db, state: dict, reason: str) -> None:
-    """Stop for good and erase every unsent byte; accepted server rows remain."""
+    """Stop for good and erase every unsent byte; accepted server rows remain.
+
+    So do their anchors, which hold identities only: a later fork still follows
+    the last turn that was saved.
+    """
     state["capture_stopped"] = True
-    for table in ("events", "anchors", "batches"):
+    db.execute("DELETE FROM anchors WHERE segment IS NULL OR event_id IN (SELECT id FROM events)")
+    for table in ("events", "batches"):
         db.execute(f"DELETE FROM {table}")
     db.execute("UPDATE segments SET retired=1,title=''")
     state.pop("images", None)
@@ -226,14 +231,15 @@ def discard_conversation(db, state: dict, reason: str) -> None:
 
 
 def migrate_state(db, state: dict) -> None:
-    """Fence a spool whose history was consumed with older exposure detection.
-
-    Older helpers did not observe every company exposure, so their pending bytes
-    are never treated as verified by the new parser and the conversation never resumes.
-    """
-    if state.get("context_boundary_version") != CONTEXT_BOUNDARY_VERSION:
-        discard_conversation(db, state, "capture_upgrade")
-        state.update(context_boundary_version=CONTEXT_BOUNDARY_VERSION, adapter={})
+    """Discard stale queued bytes, then verify exposure before future prompts."""
+    if state.get("context_boundary_version") == CONTEXT_BOUNDARY_VERSION:
+        return
+    stopped = state.get("capture_stopped")
+    reason = state.get("blocked_reason")
+    discard_conversation(db, state, reason if stopped else "capture_upgrade")
+    state.update(context_boundary_version=CONTEXT_BOUNDARY_VERSION, adapter={})
+    if not stopped:
+        state.update(capture_stopped=False, offset=None, recheck=True, subagent_offsets={})
 
 
 def scope_revoked(cutover, owner, context):
@@ -285,7 +291,6 @@ def apply_item(
         state.pop("blocked_reason", None)
         if state.get("phase") == "awaiting_attribution":
             state["tail"] = None
-            state["fork_parent"] = None
         # A later turn can never authorise an earlier unmarked one. Turns held
         # for the conversation's first company each carried their own marker.
         held = [turn["group"] for turn in state.get("held_turns", [])]
@@ -308,10 +313,15 @@ def apply_item(
         )
     if item["kind"] == "unknown_boundary":
         block(db, state, "unproven_boundary")
+        # The discarded turns may include the one this branch started from.
+        state["fork_parent"] = None
         return
     marker = item.get("marker") if item["kind"] == "attribution" else None
     if marker:
         owner, context = marker["user_id"], marker["context_id"]
+        if state.get("review_owner", owner) != owner:
+            discard_conversation(db, state, "conversation_stopped")
+            return
         generation = marker["capture_generation"]
         if context is not None:
             # A briefing is company exposure even without transcript consent or
@@ -365,12 +375,12 @@ def apply_item(
                         (state.get("turn_group"),),
                     ).fetchone()[0]
                 )
-                state.update(phase="holding", segment=None, tail=None, fork_parent=None)
+                state.update(phase="holding", segment=None, tail=None)
                 return
             # Sharing is off or the key changed: none of the held turns can
             # be attributed either.
             drop_held(db, state)
-            state.update(segment=None, tail=None, fork_parent=None, title="", title_segment=None)
+            state.update(segment=None, tail=None, title="", title_segment=None)
             # An explicit disabled scope is not an upload backlog. Only its
             # current provisional user row is removed, never acknowledged work.
             db.execute(
@@ -416,6 +426,10 @@ def apply_item(
         for row in rows:
             event = json.loads(row["body"])
             if "capture" in event:
+                fork = state.pop("fork_parent", None)
+                if fork and fork["scope"] == state["scope"]:
+                    # The branch's first saved event follows its parent's last shared one.
+                    event["capture"]["parent"] = fork["reference"]
                 link_event(state, event, segment, session)
                 db.execute(
                     "UPDATE events SET body=? WHERE id=?", (encoded(event).decode(), row["id"])

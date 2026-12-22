@@ -389,11 +389,12 @@ plugin then asks once, on a separate Approve/Deny page, whether to save
 conversations for your harness type in that context. Compatible apps of the same harness share your
 preference, while another context or harness has its own choice. Declining keeps MCP tools available
 and does not trigger repeated prompts. After either choice, change sharing directly in **Data → Connectors in the context**. Declining keeps the hook linked with saving off; no reconnect action is needed.
-Normal hooks complete pending setup and retry authorised uploads. V1 saves new
-work in fresh conversations, with no history import. Forks and conversations
-whose earlier company exposure was not observed cannot save; start a fresh chat, and the
-plugin tells the agent once when a conversation is not being saved. A saved conversation is
-also linked to the commits, pushes and pull requests its agent makes. Saved transcripts remain until
+Normal hooks finish setup and retry authorised uploads. When a plugin joins an
+existing conversation, it can verify the earlier history locally and save future
+turns. It never imports those earlier turns. Forks and rewinds share their
+parent's history from the last saved turn before the point they branched. A fork
+of a paused conversation starts paused. The agent gets no link to a conversation
+this machine is not saving. A saved conversation is also linked to the commits, pushes and pull requests its agent makes. Saved transcripts remain until
 explicitly deleted.
 
 The MCP manifest embeds the same private header helper for Codex, whose HTTP

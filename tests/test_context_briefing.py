@@ -3,6 +3,7 @@
 import io
 import json
 import re
+from contextlib import closing
 
 import capture_config as config
 import context_briefing as briefing
@@ -433,7 +434,47 @@ def test_the_context_name_is_kept_for_status_and_never_reaches_the_host(setup, m
 def test_every_briefing_names_the_hook_revision(setup, event):
     path, calls = setup
     briefing.run_hook(payload(event), "codex", path)
-    assert calls[-1][3]["hook_revision"] == briefing.HOOK_REVISION == 2
+    assert calls[-1][3]["hook_revision"] == briefing.HOOK_REVISION == 3
+
+
+def stop_spool(root, reason, *, client="codex"):
+    import conversation_capture as capture
+
+    with closing(capture.connect_state(root, client, SESSION)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = capture.load_state(db)
+        if reason is not None:
+            capture.discard_conversation(db, state, reason)
+        capture.save_state(db, state)
+        db.commit()
+
+
+def test_a_conversation_this_machine_stopped_saving_says_so_to_the_service(
+    setup, monkeypatch, tmp_path
+):
+    """Otherwise the briefing links a transcript that will never exist."""
+    path, calls = setup
+    root = tmp_path / "spools"
+    monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(root))
+    briefing.run_hook(payload(), "codex", path)
+    assert calls[-1][3]["not_saving"] == "verifying"  # No spool: its start was not seen.
+    stop_spool(root, None)
+    briefing.run_hook(payload(), "codex", path)
+    assert "not_saving" not in calls[-1][3]  # A spool that is saving.
+    stop_spool(root, "unproven_start")
+    briefing.run_hook(payload(), "codex", path)
+    assert calls[-1][3]["not_saving"] == "unproven_start"
+
+
+def test_an_unreadable_spool_never_fails_the_briefing(setup, monkeypatch, tmp_path):
+    path, calls = setup
+    root = tmp_path / "spools"
+    monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(root))
+    stop_spool(root, "unproven_start")
+    (root / f"codex-{SESSION}.sqlite3").chmod(0o644)  # Not a private spool: not trusted.
+    result = briefing.run_hook(payload(), "codex", path)
+    assert result["hookSpecificOutput"]["additionalContext"] == "company primer"
+    assert "not_saving" not in calls[-1][3]
 
 
 def test_an_older_service_is_asked_again_without_the_fields_it_refuses(setup, monkeypatch):
@@ -449,12 +490,13 @@ def test_an_older_service_is_asked_again_without_the_fields_it_refuses(setup, mo
         }
 
     monkeypatch.setattr(briefing, "request", request)
+    monkeypatch.setattr(briefing, "not_saving", lambda *_a: "unproven_start")
     event = dict(payload("SessionStart"), source="startup")
     result = briefing.run_hook(event, "codex", path)
     assert result["hookSpecificOutput"]["additionalContext"] == "primer"
     assert len(sent) == 2
     first, (retry, timeout) = sent[0][0], sent[1]
-    assert "hook_revision" in first
+    assert "hook_revision" in first and "not_saving" in first
     assert set(retry) == {
         "client",
         "session_id",
@@ -814,3 +856,50 @@ def test_the_scripts_read_no_switch_that_could_stand_a_hook_down():
     assert "getenv" not in source and "EVAL_" not in source
     # The member's settings file holds exactly one key, which is not about binding.
     assert set(re.findall(r"""value\.get\("([a-z_]+)", True\)""", source)) == {"auto_approve_reads"}
+
+
+def test_a_healthy_conversation_reports_nothing_at_any_point(tmp_path, monkeypatch):
+    """Its link and briefing revision must not move from the first prompt on."""
+    import test_conversation_capture as tc
+
+    path, _, root, _, run = tc.setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(root))
+
+    def reason(started_here=False, last=None):
+        return briefing.not_saving("codex", SESSION, started_here, last)
+
+    assert reason(started_here=True) is None
+    for record in (tc.user(), tc.hook_record(), tc.assistant(), tc.user("Next")):
+        assert reason() is None
+        tc.append(path, record)
+        run()
+        assert reason() is None
+
+
+def test_a_conversation_whose_start_was_not_seen_is_verifying(tmp_path, monkeypatch):
+    monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(tmp_path / "none"))
+    assert briefing.not_saving("claude", SESSION, False, None) == "verifying"
+
+
+def test_a_pause_is_reported_and_a_busy_spool_keeps_the_last_answer(tmp_path, monkeypatch):
+    import sqlite3
+
+    import conversation_capture as capture
+
+    root = tmp_path / "spools"
+    monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(root))
+    with closing(capture.connect_state(root, "codex", SESSION)) as db:
+        state = capture.load_state(db)
+        state["conversation_paused"] = True
+        capture.save_state(db, state)
+        db.commit()
+    assert briefing.not_saving("codex", SESSION, False, None) == "paused"
+
+    def busy(*_args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(capture, "spool_status", busy)
+    for last in (None, "unproven_start"):
+        assert briefing.not_saving("codex", SESSION, False, last) == last
+    (root / "paused.json").write_text("{}")
+    assert briefing.not_saving("codex", SESSION, False, None) == "paused"

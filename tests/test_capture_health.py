@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import stat
+from contextlib import closing
 from urllib.error import HTTPError
 
 import capture_health
@@ -152,6 +153,25 @@ def test_a_not_saving_notice_is_shown_once_per_conversation_and_reason(
     assert prompt(run) is None
 
 
+@pytest.mark.parametrize(
+    "stop,reason",
+    [("capture_upgrade", "plugin was updated"), ("inherited_history", "a fork or a rewind")],
+)
+def test_a_stop_only_this_machine_knows_of_is_never_silent(tmp_path, monkeypatch, stop, reason):
+    """These stopped saving for good and said nothing: 866 local spools on 2026-12-21."""
+    _path, _cfg, root, _calls, run = setup(tmp_path, monkeypatch)
+    assert prompt(run) is None
+    with closing(capture.connect_state(root, "codex", SESSION)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        state = capture.load_state(db)
+        capture.discard_conversation(db, state, stop)
+        capture.save_state(db, state)
+        db.commit()
+    notice = prompt(run)
+    assert "not saving this conversation" in notice and reason in notice
+    assert prompt(run) is None
+
+
 def test_repeated_upload_failures_are_noticed_once(tmp_path, monkeypatch):
     path, _cfg, root, _calls, run = setup(tmp_path, monkeypatch)
     monkeypatch.setattr(capture, "upload", lambda *a: capture.unavailable("network_error"))
@@ -207,7 +227,8 @@ def test_a_conversation_already_saved_needs_no_notice(tmp_path, monkeypatch):
 def test_an_unproven_start_is_noticed_only_when_sharing_is_on(tmp_path, monkeypatch, generation):
     path = tmp_path / "transcript.jsonl"
     append(path, {"type": "session_meta", "payload": {"id": SESSION}})
-    append(path, user(), hook_record(generation=generation), assistant())
+    # Truncated history starts with an answer and has no verifiable first prompt.
+    append(path, assistant(), user(), hook_record(generation=generation), assistant())
     cfg = config(tmp_path)
     root = tmp_path / "spool"
     monkeypatch.setattr(capture, "upload", lambda *a: ACCEPTED)
