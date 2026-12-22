@@ -100,6 +100,7 @@ def post_anchor(endpoint: str, key: str, body: dict, timeout: float) -> int | st
 
     from capture_protocol import HEADER, VERSION, NoRedirects
     from conversation_capture import checked_endpoint
+    from hook_proxy import proxies
 
     request = Request(
         checked_endpoint(endpoint) + "/anchors",
@@ -112,7 +113,7 @@ def post_anchor(endpoint: str, key: str, body: dict, timeout: float) -> int | st
         },
         method="POST",
     )
-    opener = build_opener(ProxyHandler({}), NoRedirects())
+    opener = build_opener(ProxyHandler(proxies()), NoRedirects())
     try:
         with opener.open(request, timeout=max(0.05, timeout)) as response:
             return response.status

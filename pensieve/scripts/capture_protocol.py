@@ -7,6 +7,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from hook_proxy import proxies
+
 VERSION = 2
 HEADER = "X-Pensieve-Capture-Protocol"
 MAX_BATCH_BYTES = 262144
@@ -45,7 +47,7 @@ def check(endpoint: str, service: str, timeout: float, *, fresh=False) -> str:
     if not fresh and cached and cached[0] > time.monotonic():
         return cached[1]
     status = "unavailable"
-    opener = build_opener(ProxyHandler({}), NoRedirects())
+    opener = build_opener(ProxyHandler(proxies()), NoRedirects())
     try:
         request = Request(
             endpoint + "/capabilities",

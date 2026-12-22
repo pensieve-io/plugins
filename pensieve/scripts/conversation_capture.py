@@ -61,6 +61,7 @@ from capture_state import (
     scope_revoked,
 )
 from context_receipt import conversation_id, json_object, transcript_tail
+from hook_proxy import proxies
 
 UPLOAD_ENDPOINT = "https://mcp.pensieve.uk/hooks/conversations"
 CONFIG_PATH = Path.home() / ".config/pensieve/capture.json"
@@ -846,7 +847,7 @@ def upload(batch: dict, key: str, endpoint: str, timeout: float) -> dict | str:
         },
         method="POST",
     )
-    opener = build_opener(ProxyHandler({}), NoRedirects())
+    opener = build_opener(ProxyHandler(proxies()), NoRedirects())
     try:
         with opener.open(request, timeout=max(0.05, deadline - time.monotonic())) as response:
             if response.status != 200:
@@ -1156,7 +1157,7 @@ def send_image(image: bytes, key: str, endpoint: str, timeout: float) -> int | N
         },
         method="POST",
     )
-    opener = build_opener(ProxyHandler({}), NoRedirects())
+    opener = build_opener(ProxyHandler(proxies()), NoRedirects())
     try:
         with opener.open(request, timeout=max(0.05, timeout)) as response:
             return response.status

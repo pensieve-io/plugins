@@ -21,6 +21,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from hook_proxy import proxies
+
 DELIVERY_ENDPOINT = "https://mcp.pensieve.uk/hooks/delivery"
 # Cloudflare's Browser Integrity Check refuses Python's default urllib
 # signature outright (error 1010), which silently rejected every receipt and
@@ -233,8 +235,8 @@ def send_receipt(token: str, operation: str, endpoint: str = DELIVERY_ENDPOINT) 
         headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
         method="POST",
     )
-    # Never forward a receipt through an environment-provided proxy or redirect.
-    opener = build_opener(ProxyHandler({}), NoRedirects())
+    # Never forward a receipt through a redirect, or a proxy `hook_proxy` does not allow.
+    opener = build_opener(ProxyHandler(proxies()), NoRedirects())
     try:
         with opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             status = response.status

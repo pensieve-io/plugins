@@ -203,6 +203,14 @@ The server accepts at most 512 bytes, returns 204 for accepted or unknown/expire
 receipts, and fences stale nonces. The token authorises only delivery bookkeeping;
 it does not authorise access to company data.
 
+Every hook request connects directly and ignores the shell's proxy settings, so
+a key or transcript never reaches a proxy the environment happens to name. The
+one exception (`hook_proxy.py`) is a Claude Code cloud session
+(`CLAUDE_CODE_REMOTE=true`), whose `HTTPS_PROXY` is its only way out: a direct
+connection there fails to resolve the host. That proxy re-terminates TLS under
+the CA the session trusts. When an unpaired installation gets no answer at all,
+the briefing says the service is unreachable instead of asking for a tool call.
+
 Receipt requests contain no transcript text, local file contents or OAuth
 credentials. They identify themselves with the fixed `User-Agent`
 `Pensieve-Plugin-Receipt/1.0`: the service sits behind Cloudflare, whose

@@ -17,6 +17,12 @@ def no_live_spools(monkeypatch, tmp_path):
     monkeypatch.setenv("PENSIEVE_CAPTURE_STATE", str(tmp_path / "no-live-spools"))
 
 
+@pytest.fixture(autouse=True)
+def not_a_cloud_session(monkeypatch):
+    # Tests may run inside one, where hooks behave differently; those that mean it say so.
+    monkeypatch.delenv("CLAUDE_CODE_REMOTE", raising=False)
+
+
 @pytest.fixture
 def isolated_git(monkeypatch, tmp_path):
     # The member's own git configuration (signing, hooks, templates) never applies.
