@@ -73,12 +73,14 @@ extracted company knowledge remains.
 
 ## Local history import
 
-The member chooses a computer and how far back to go in the browser: 30 days, 90
-days or everything. Every chat in that time is imported, personal ones and those
-with no recorded company included; the web page says so beside the button.
-Computers are told apart by their own name, which each briefing sends.
+The member chooses how far back to go in the browser: 30 days, 90 days or
+everything. Every chat in that time is imported, personal ones and those
+with no recorded company included; the web page says so above the choices.
+The approval covers every computer they use this client on, including one
+connected later, and each imports its own chats once. A cloud session holds no
+earlier chats and is never asked.
 
-On its next briefing the chosen computer launches a short-lived worker. It checks
+On its next briefing each computer launches a short-lived worker. It checks
 approval before scanning `~/.claude/projects` or
 `~/.codex/{sessions,archived_sessions}`, and checks a whole chat for company use
 before uploading the visible prompts, replies and turn ends inside the dates.
@@ -96,8 +98,8 @@ Imports reuse the live normaliser, secret masking, native event IDs and bounded
 upload receipts. An exact shared ancestor links a branch. Each private
 checkpoint holds counts, a request ID and a digest of the session list. If the
 list changes, discovery restarts and the service deduplicates on native IDs.
-A later prompt retries interrupted work within the 24-hour grant. Reopen the
-web settings to see progress, cancel or request another import.
+A later prompt retries interrupted work while the approval stands. Reopen the
+web settings to see progress, stop it or import again.
 
 ## What is saved
 

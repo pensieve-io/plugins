@@ -53,7 +53,7 @@ MARKER_ENDPOINT = "https://mcp.pensieve.uk/hooks/marker"
 # can ask an older installation to update its plugin.
 HOOK_REVISION = 4
 # Fields an older service, whose request model forbids unknown fields, refuses.
-OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "not_saving", "device_name")
+OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "not_saving")
 STOP_REASON = re.compile(r"[a-z_]{1,50}")
 BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
@@ -337,14 +337,6 @@ def failure(event: str, client: str, session: str | None, reason: str = "") -> d
     }
 
 
-def device_name() -> str:
-    """What this computer calls itself, so its owner can choose it for an import."""
-    import platform
-
-    name = platform.node().removesuffix(".local")
-    return "".join(c for c in name if c.isprintable()).strip()[:64] or "this computer"
-
-
 def launch_import(client: str, import_id: str) -> None:
     """Run independently of the host hook deadline. Credentials stay off argv."""
     import subprocess
@@ -501,7 +493,6 @@ def run_hook(
         if turn:
             body["turn_id"] = turn
         body["hook_revision"] = HOOK_REVISION
-        body["device_name"] = device_name()
         # Read as late as possible: on a conversation's first prompt the capture
         # hook, which runs beside this one, is what records the stop.
         started_here = event == "SessionStart" and source in {None, "", "startup", "clear"}

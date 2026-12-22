@@ -397,10 +397,10 @@ of a paused conversation starts paused. The agent gets no link to a conversation
 this machine is not saving. A saved conversation is also linked to the commits, pushes and pull requests its agent makes. Saved transcripts remain until
 explicitly deleted.
 
-To import the Claude Code or Codex chats already on this computer, use **Import
+To import the Claude Code or Codex chats already on your computers, use **Import
 earlier conversations** when you approve saving, or later in **Data →
-Connectors**, then send a message here. It takes every chat in the time you
-choose, personal ones included. See
+Connectors**, then send a message here. Each computer imports its own chats
+once: every chat in the time you choose, personal ones included. See
 [what it leaves out](docs/conversation-capture.md#local-history-import).
 
 The MCP manifest embeds the same private header helper for Codex, whose HTTP
