@@ -26,7 +26,7 @@ agent's branch arrive after a shell command instead, through
 [branch recall](#branch-recall).
 
 Every briefing also sends `hook_revision`, an integer (`HOOK_REVISION` in
-`context_briefing.py`, currently 3). It is bumped whenever hook behaviour the
+`context_briefing.py`, currently 4). It is bumped whenever hook behaviour the
 service relies on changes, such as a new request field or hook; a service whose
 minimum is higher adds one line to the briefing asking the member to update the
 plugin. A service older than `hook_revision` refuses unknown fields with 422, so
@@ -43,6 +43,16 @@ withhold both the link and the consent marker. `verifying` means the history a
 fork or a late start inherited is still being checked: the link waits, and the
 marker stays so verification can finish. A spool that is busy leaves the last
 answer standing. The service stores none of it.
+
+From revision 4 a local installation can receive a `history_import` field, while
+the member has an approved import: on every prompt until this computer finishes it,
+then at each `SessionStart`, so it can look again for chats it still owes.
+The plugin removes it before the host sees the response and passes only the
+request UUID to a separate worker. `POST /hooks/history` rechecks the grant,
+records counts and returns the approved range, company and generation.
+Historical uploads carry `import_id` on the ordinary conversation batch.
+A cancelled or superseded request grants no access. Nothing on this route can
+create or widen an approval.
 
 The HTTP response is hook JSON containing `hookSpecificOutput.hookEventName`
 and `hookSpecificOutput.additionalContext`. A root-rendering fallback also sets

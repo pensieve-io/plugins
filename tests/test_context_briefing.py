@@ -434,7 +434,7 @@ def test_the_context_name_is_kept_for_status_and_never_reaches_the_host(setup, m
 def test_every_briefing_names_the_hook_revision(setup, event):
     path, calls = setup
     briefing.run_hook(payload(event), "codex", path)
-    assert calls[-1][3]["hook_revision"] == briefing.HOOK_REVISION == 3
+    assert calls[-1][3]["hook_revision"] == briefing.HOOK_REVISION == 4
 
 
 def stop_spool(root, reason, *, client="codex"):
@@ -903,3 +903,23 @@ def test_a_pause_is_reported_and_a_busy_spool_keeps_the_last_answer(tmp_path, mo
         assert briefing.not_saving("codex", SESSION, False, last) == last
     (root / "paused.json").write_text("{}")
     assert briefing.not_saving("codex", SESSION, False, None) == "paused"
+
+
+def test_history_request_never_reaches_the_agent(setup, monkeypatch):
+    path, _ = setup
+    monkeypatch.setattr(briefing, "CONFIG_PATH", path)
+    calls = []
+    monkeypatch.setattr(briefing, "launch_import", lambda *a: calls.append(a))
+    reply = {
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": "company briefing",
+        }
+    }
+    monkeypatch.setattr(
+        briefing,
+        "request",
+        lambda *a, **kw: (200, dict(reply, history_import={"import_id": SESSION})),
+    )
+    assert briefing.run_hook(payload(), "codex", path) == reply
+    assert calls == [("codex", SESSION)]

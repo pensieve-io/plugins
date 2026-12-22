@@ -391,11 +391,18 @@ preference, while another context or harness has its own choice. Declining keeps
 and does not trigger repeated prompts. After either choice, change sharing directly in **Data → Connectors in the context**. Declining keeps the hook linked with saving off; no reconnect action is needed.
 Normal hooks finish setup and retry authorised uploads. When a plugin joins an
 existing conversation, it can verify the earlier history locally and save future
-turns. It never imports those earlier turns. Forks and rewinds share their
+turns. Importing earlier turns needs separate approval. Forks and rewinds share their
 parent's history from the last saved turn before the point they branched. A fork
 of a paused conversation starts paused. The agent gets no link to a conversation
 this machine is not saving. A saved conversation is also linked to the commits, pushes and pull requests its agent makes. Saved transcripts remain until
 explicitly deleted.
+
+To import the Claude Code or Codex chats already on your computers, use **Import
+earlier conversations** when you approve saving, or later in **Data →
+Connectors**, then send a message here. Each computer imports its own chats:
+every chat in the time you choose, personal ones included. Later sessions pick up
+chats that were still open or failed to save, never ones you paused. See
+[what it leaves out](docs/conversation-capture.md#local-history-import).
 
 The MCP manifest embeds the same private header helper for Codex, whose HTTP
 helper has no plugin-relative working directory. After editing
