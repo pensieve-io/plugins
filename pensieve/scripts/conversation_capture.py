@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import Request
 
 from capture_adapters import (
     IMAGE_REFERENCE,
@@ -61,6 +61,7 @@ from capture_state import (
     scope_revoked,
 )
 from context_receipt import conversation_id, json_object, transcript_tail
+from hook_http import opener
 
 UPLOAD_ENDPOINT = "https://mcp.pensieve.uk/hooks/conversations"
 CONFIG_PATH = Path.home() / ".config/pensieve/capture.json"
@@ -791,11 +792,6 @@ def next_batch(db, segment, client, session):
     }
 
 
-class NoRedirects(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def checked_endpoint(endpoint: str) -> str:
     if endpoint == UPLOAD_ENDPOINT:
         return endpoint
@@ -846,9 +842,8 @@ def upload(batch: dict, key: str, endpoint: str, timeout: float) -> dict | str:
         },
         method="POST",
     )
-    opener = build_opener(ProxyHandler({}), NoRedirects())
     try:
-        with opener.open(request, timeout=max(0.05, deadline - time.monotonic())) as response:
+        with opener().open(request, timeout=max(0.05, deadline - time.monotonic())) as response:
             if response.status != 200:
                 return unavailable(f"http_{response.status}")
             result = json.loads(response.read(4097))
@@ -1156,9 +1151,8 @@ def send_image(image: bytes, key: str, endpoint: str, timeout: float) -> int | N
         },
         method="POST",
     )
-    opener = build_opener(ProxyHandler({}), NoRedirects())
     try:
-        with opener.open(request, timeout=max(0.05, timeout)) as response:
+        with opener().open(request, timeout=max(0.05, timeout)) as response:
             return response.status
     except HTTPError as error:
         return error.code

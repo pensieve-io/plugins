@@ -19,7 +19,9 @@ import uuid
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import Request
+
+from hook_http import opener
 
 DELIVERY_ENDPOINT = "https://mcp.pensieve.uk/hooks/delivery"
 # Cloudflare's Browser Integrity Check refuses Python's default urllib
@@ -217,11 +219,6 @@ def checked_endpoint(endpoint: str) -> str:
     return endpoint
 
 
-class NoRedirects(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def send_receipt(token: str, operation: str, endpoint: str = DELIVERY_ENDPOINT) -> bool:
     if not MARKER.fullmatch(f"<!-- pensieve-delivery token={token} -->"):
         return False
@@ -233,10 +230,8 @@ def send_receipt(token: str, operation: str, endpoint: str = DELIVERY_ENDPOINT) 
         headers={"Content-Type": "application/json", "User-Agent": USER_AGENT},
         method="POST",
     )
-    # Never forward a receipt through an environment-provided proxy or redirect.
-    opener = build_opener(ProxyHandler({}), NoRedirects())
     try:
-        with opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+        with opener().open(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
             status = response.status
     except HTTPError as error:
         status = error.code

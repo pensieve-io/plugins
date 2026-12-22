@@ -2102,7 +2102,7 @@ def upload_transport(monkeypatch):
             stream.status = 200
             return stream
 
-    monkeypatch.setattr(capture, "build_opener", lambda *args: Opener())
+    monkeypatch.setattr(capture, "opener", Opener)
     return response
 
 

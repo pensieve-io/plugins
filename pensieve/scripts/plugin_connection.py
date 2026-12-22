@@ -6,6 +6,7 @@ Pensieve receives it alongside a verified OAuth request. It is never model text.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from capture_config import (
@@ -49,6 +50,24 @@ def connect_message(client: str) -> str:
     )
 
 
+class ServiceUnreachable(OSError):
+    """The service gave no answer, which says nothing about whether it is paired."""
+
+
+def unreachable_message(client: str) -> str:
+    message = (
+        "The Pensieve plugin's hooks could not reach mcp.pensieve.uk, so this conversation has no "
+        "company briefing and its transcript is not being saved. Pensieve's own tools may still "
+        "work. Tell the user."
+    )
+    if client == "claude" and os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+        message += (
+            " In a Claude Code cloud session, the environment must allow mcp.pensieve.uk under "
+            "Edit cloud environment, Network access, Allowed domains."
+        )
+    return message
+
+
 # The member's own sign-in in each host, for text they read themselves.
 SIGN_IN = {
     "claude": "type /mcp and choose Connect next to Pensieve",
@@ -90,6 +109,8 @@ def connection(config: Path, client: str, token: str, endpoint: str, request) ->
     if profile is not None:
         return profile
     code, identity = request(endpoint, token, {"client": client}, timeout=2)
+    if code == "unavailable":
+        raise ServiceUnreachable("Pensieve gave no answer")
     if code != 200 or not isinstance(identity, dict):
         return None
     if (

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import Request
+
+from hook_http import opener
 
 VERSION = 2
 HEADER = "X-Pensieve-Capture-Protocol"
@@ -13,11 +15,6 @@ MAX_BATCH_BYTES = 262144
 MAX_BATCH_EVENTS = 100
 MAX_EVENT_CHARS = 32000
 _cache = {}
-
-
-class NoRedirects(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def compatible(value: object, service: str) -> bool:
@@ -45,13 +42,12 @@ def check(endpoint: str, service: str, timeout: float, *, fresh=False) -> str:
     if not fresh and cached and cached[0] > time.monotonic():
         return cached[1]
     status = "unavailable"
-    opener = build_opener(ProxyHandler({}), NoRedirects())
     try:
         request = Request(
             endpoint + "/capabilities",
             headers={"Accept": "application/json", "User-Agent": "Pensieve-Plugin-Capture/1.0"},
         )
-        with opener.open(request, timeout=max(0.05, timeout)) as response:
+        with opener().open(request, timeout=max(0.05, timeout)) as response:
             raw = response.read(4097)
             status = (
                 "compatible"

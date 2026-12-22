@@ -33,6 +33,7 @@ This repository owns the installable plugin. Edit the files here directly:
   They carry `metadata.control`, not `metadata.role`, and are not role skills: keep them out of the
   hosted skill catalogue when importing a revision into the application repository.
 - `pensieve/scripts/capture_onboarding.py`: asks once, on an Approve/Deny page, whether to share transcripts; preferences are managed in Data → Connectors.
+- `pensieve/scripts/hook_http.py`: the one connection every hook request uses: no redirects, and a proxy only in a cloud session.
 - `pensieve/scripts/plugin_headers.py`: private proof generation/read, shared by hooks and MCP headers.
 - `pensieve/scripts/plugin_connection.py`: authenticated owner lookup and explicit connection reset.
 - `scripts/build_mcp_config.py`: generates the MCP manifest with the same header helper embedded for Codex.

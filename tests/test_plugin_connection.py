@@ -63,12 +63,17 @@ def test_generated_manifest_has_no_drift():
 def test_failure_never_rotates_proof_or_installs_credentials(tmp_path, status):
     path = tmp_path / "private/capture.json"
     token = connection.installation_token(path, "codex")
-    assert (
-        connection.connection(
+
+    def connect():
+        return connection.connection(
             path, "codex", token, connection.CONNECTION_ENDPOINT, lambda *a, **k: (status, None)
         )
-        is None
-    )
+
+    if status == "unavailable":
+        with pytest.raises(connection.ServiceUnreachable):
+            connect()
+    else:
+        assert connect() is None
     assert connection.installation_token(path, "codex") == token
     assert not path.exists()
     assert token not in connection.connect_message("codex")

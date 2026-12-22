@@ -96,10 +96,11 @@ def queue_anchor(root: Path, client: str, session: str, owner: str, anchor: dict
 def post_anchor(endpoint: str, key: str, body: dict, timeout: float) -> int | str:
     """The service's status code, or `unavailable` when it gave none."""
     from urllib.error import HTTPError, URLError
-    from urllib.request import ProxyHandler, Request, build_opener
+    from urllib.request import Request
 
-    from capture_protocol import HEADER, VERSION, NoRedirects
+    from capture_protocol import HEADER, VERSION
     from conversation_capture import checked_endpoint
+    from hook_http import opener
 
     request = Request(
         checked_endpoint(endpoint) + "/anchors",
@@ -112,9 +113,8 @@ def post_anchor(endpoint: str, key: str, body: dict, timeout: float) -> int | st
         },
         method="POST",
     )
-    opener = build_opener(ProxyHandler({}), NoRedirects())
     try:
-        with opener.open(request, timeout=max(0.05, timeout)) as response:
+        with opener().open(request, timeout=max(0.05, timeout)) as response:
             return response.status
     except HTTPError as exc:
         return exc.code

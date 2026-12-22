@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import Request
 
 from capture_config import (
     CONFIG_PATH,
@@ -36,12 +36,15 @@ from context_receipt import (
     latest_receipt,
     send_receipt,
 )
+from hook_http import opener
 from plugin_connection import (
     CONNECTION_ENDPOINT,
+    ServiceUnreachable,
     connect_message,
     connection,
     installation_token,
     paired_profile,
+    unreachable_message,
 )
 
 BRIEFING_ENDPOINT = "https://mcp.pensieve.uk/hooks/briefing"
@@ -59,11 +62,6 @@ BINDING_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-binding"
 # An unpaired installation claims the call its hook precedes; that call's own
 # OAuth then pairs it. Cloud sessions' connectors never send the plugin header.
 CLAIM_ENDPOINT = "https://mcp.pensieve.uk/hooks/tool-claim"
-
-
-class NoRedirects(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 MAX_RESPONSE_BYTES = 32 * 1024
@@ -133,9 +131,8 @@ def request(
         headers=headers,
         method="POST",
     )
-    opener = build_opener(ProxyHandler({}), NoRedirects())
     try:
-        with opener.open(req, timeout=timeout) as response:
+        with opener().open(req, timeout=timeout) as response:
             raw = response.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 return "invalid_response", None
@@ -435,10 +432,14 @@ def run_hook(
     # Missing registration never launches another authentication flow or leaks
     # a secret through hook output. The member uses the harness's normal login.
     key = installation_token(config, client)
-    profile = connection(config, client, key, connection_endpoint, request)
+    reason = connect_message(client)
+    try:
+        profile = connection(config, client, key, connection_endpoint, request)
+    except ServiceUnreachable:
+        profile, reason = None, unreachable_message(client)
     if profile is None:
         if event != "PreToolUse":
-            return failure(event, client, session, connect_message(client))
+            return failure(event, client, session, reason)
         # Never blocks the call: an unclaimed call only leaves the plugin unpaired.
         request(
             claim_endpoint, key, {"client": client, "session_id": session, "tool_use_id": tool_id}
