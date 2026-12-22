@@ -39,11 +39,16 @@ HISTORY_BASE = 1 << 52  # Leave room below Number.MAX_SAFE_INTEGER on web.
 # No hook deadline applies here, so a record holding a pasted image is read
 # rather than costing the member the whole conversation.
 MAX_RECORD_BYTES = 64 * 1024 * 1024
+MAX_CHECKPOINT_BYTES = 8 * 1024 * 1024  # About a hundred thousand chats.
 MAX_ITEMS = 4095  # Item places in one record; the last is a completed turn's end.
 
 
 class Skip(ValueError):
     """The file is ineligible or its provenance cannot be established."""
+
+
+class Open(Exception):
+    """The chat is still being written or saved, so a later session looks again."""
 
 
 class Retry(Exception):
@@ -79,8 +84,10 @@ def records(handle):
         line = handle.readline(MAX_RECORD_BYTES + 1)
         if not line:
             return
-        if len(line) > MAX_RECORD_BYTES or not line.endswith(b"\n"):
+        if len(line) > MAX_RECORD_BYTES:
             raise Skip
+        if not line.endswith(b"\n"):
+            raise Open
         record = json_object(line)
         if not record:
             raise Skip
@@ -125,15 +132,23 @@ def check_local(root, client, session, grant, owner):
             }
             or set(state.get("contexts_used", [])) - {grant["context_id"]}
             or state.get("review_owner", owner) != owner
-            or db.execute("SELECT 1 FROM events LIMIT 1").fetchone()
             or db.execute(
                 "SELECT 1 FROM segments WHERE retired=1 OR owner<>? OR context<>? OR generation<>? LIMIT 1",
                 (owner, grant["context_id"], grant["generation"]),
             ).fetchone()
         ):
             raise Skip
-
+        if db.execute("SELECT 1 FROM events LIMIT 1").fetchone():
+            raise Open
         return state
+
+
+def live_lost(spool) -> bool:
+    """Whether live saving gave up turns here, other than at the member's word.
+
+    `check_local` has already refused every chat they paused or stopped.
+    """
+    return bool(spool.get("capture_stopped") or spool.get("unsaved_turns"))
 
 
 def check_subagents(path, session, context):
@@ -157,6 +172,9 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
     until = aware_time(grant["until"])
     if not until or (grant["since"] and not since):
         raise Skip
+    # What follows approval is live saving's, unless it lost some of it.
+    recovering = bool(spool and live_lost(spool))
+    shared_here = False
     context = grant["context_id"]
     events = []
     anchors = {}
@@ -173,8 +191,9 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
                 or spool.get("path") != str(path)
                 or not spool.get("file_id")
                 or spool["file_id"][1] != info.st_ino
+                or spool.get("phase") in {"unmarked", "holding"}
             ):
-                raise Skip
+                raise Open
         header = next(records(handle), (0, {}))[1]
         meta = header.get("payload") or {}
         if client == "codex":
@@ -287,6 +306,7 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
                     if marker["context_id"] == context:
                         if not marker["capture_generation"] and marker.get("consent") != "unknown":
                             raise Skip
+                        shared_here = shared_here or bool(marker["capture_generation"])
                     continue
                 if kind not in {"user", "assistant", "turn_end"}:
                     continue
@@ -301,8 +321,15 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
                     turn = capture_id(item.get("native_turn_id")) or (
                         f"{client}:{session}:{offset}:{index}"
                     )
-                    eligible = bool(stamp and stamp < until and (not since or stamp >= since))
-                if not eligible or not stamp or stamp >= until or (since and stamp < since):
+                    eligible = bool(
+                        stamp and (recovering or stamp < until) and (not since or stamp >= since)
+                    )
+                if (
+                    not eligible
+                    or not stamp
+                    or (stamp >= until and not recovering)
+                    or (since and stamp < since)
+                ):
                     continue
                 if kind == "turn_end":
                     add((offset, index), kind, stamp, completion=item["completion"])
@@ -324,7 +351,12 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
                     anchors[ordinal] = identity
         finish(adapter.get("claude_end_turn"))
         if os.fstat(handle.fileno()).st_mtime_ns != info.st_mtime_ns:
-            raise Skip
+            raise Open
+    if recovering and not shared_here:
+        # Never shared, so nothing after approval was live saving's to lose.
+        events = [e for e in events if aware_time(e["occurred_at"]) < until]
+        kept = {e["event_id"] for e in events}
+        anchors = {place: identity for place, identity in anchors.items() if identity in kept}
     return events, anchors
 
 
@@ -343,7 +375,8 @@ def batches(client, session, grant, events):
         end = min(len(events), start + MAX_BATCH_EVENTS)
         while True:
             group = events[start:end]
-            batch_id = str(uuid5(segment, group[0]["event_id"]))
+            # The same events make the same batch; a chat that grew makes a new one.
+            batch_id = str(uuid5(segment, hashlib.sha256(encoded(group)).hexdigest()))
             body = encoded(dict(base, batch_id=batch_id, events=group))
             if len(body) <= MAX_BATCH_BYTES:
                 break
@@ -361,7 +394,20 @@ def batches(client, session, grant, events):
         start = end
 
 
+def modified(path: Path) -> int:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return -1
+
+
 def run(client, import_id, profile, home, root):
+    """Import what this computer still owes. Every session asks again.
+
+    The checkpoint names each chat already dealt with and when it last changed.
+    One left out on purpose stays out; one that was open, or that live saving
+    then lost turns of, is looked at again.
+    """
     from context_briefing import request
 
     owner, key = profile["user_id"], profile["upload_key"]
@@ -374,12 +420,13 @@ def run(client, import_id, profile, home, root):
         "skipped": 0,
         "total": 0,
     }
+    done = {}  # Chat: [when it last changed, whether it was left out].
     try:
-        previous = json.loads(private_file(checkpoint, 65536))
-        if previous["import_id"] == import_id:
-            progress.update({name: previous[name] for name in ("scanned", "total", "skipped")})
+        previous = json.loads(private_file(checkpoint, MAX_CHECKPOINT_BYTES))
+        if previous["progress"]["import_id"] == import_id:
+            progress, done = previous["progress"], previous["done"]
     except (FileNotFoundError, ValueError, KeyError, TypeError):
-        previous = {}
+        pass
 
     def report():
         code, result = request(PROGRESS_ENDPOINT, key, progress, timeout=8)
@@ -390,46 +437,71 @@ def run(client, import_id, profile, home, root):
     if is_paused(root):
         return
     grant = report()
+    since, until = aware_time(grant["since"]), aware_time(grant["until"])
     paths = discover(home, client)
-    fingerprint = hashlib.sha256(encoded(list(paths))).hexdigest()
-    if previous.get("fingerprint") != fingerprint:
-        progress.update(scanned=0, skipped=0)
-    progress["total"] = len(paths)
-    since = aware_time(grant["since"])
-    report()
-    for session in list(paths)[progress["scanned"] :]:
-        try:
-            # Untouched since before the range: nothing in it can be imported.
-            if since and paths[session].stat().st_mtime < since.timestamp():
-                events = []
-            else:
-                events, _ = read_session(paths, session, client, root, grant, owner, key)
-            for batch in batches(client, session, grant, events):
-                check_local(root, client, session, grant, owner)
-                result = upload(batch, key, UPLOAD_ENDPOINT, 15)
-                status = result.get("status") if isinstance(result, dict) else result
-                if status in {"deleted", "capture_disabled", "conflict"}:
-                    raise Skip
-                if status != "accepted":
-                    raise Retry
-        except (
-            ForkPending,
-            ForkRefused,
-            OSError,
-            sqlite3.Error,
-            ValueError,
-            TypeError,
-            AttributeError,
-            KeyError,
-        ):
-            progress["skipped"] += 1
-        progress["scanned"] += 1
-        save_private_json(checkpoint, dict(progress, fingerprint=fingerprint))
-        if progress["scanned"] % 10 == 0:
-            report()
-    progress["status"] = "completed"
-    report()
-    checkpoint.unlink(missing_ok=True)
+    owed = [s for s in paths if s not in done or done[s][0] != modified(paths[s])]
+    settled = set(paths) - set(owed)
+    progress.update(
+        total=len(paths),
+        scanned=len(settled),
+        skipped=sum(done[session][1] for session in settled),
+    )
+
+    def send(session, changed):
+        # Untouched since before the range: nothing in it can be imported.
+        if since and changed < since.timestamp() * 1e9:
+            return
+        sent = session in done and not done[session][1]
+        if sent:
+            spool = check_local(root, client, session, grant, owner)
+            if (
+                spool
+                and not live_lost(spool)
+                and spool.get("offset") == paths[session].stat().st_size
+            ):
+                return
+        events, _ = read_session(paths, session, client, root, grant, owner, key)
+        if sent:  # Everything up to the approval went the first time.
+            events = [e for e in events if aware_time(e["occurred_at"]) >= until]
+        for batch in batches(client, session, grant, events):
+            check_local(root, client, session, grant, owner)
+            if progress["status"] != "running":
+                # A later look shows as an import only once it finds something.
+                progress["status"] = "running"
+                report()
+            result = upload(batch, key, UPLOAD_ENDPOINT, 15)
+            status = result.get("status") if isinstance(result, dict) else result
+            if status in {"deleted", "capture_disabled", "conflict"}:
+                raise Skip
+            if status != "accepted":
+                raise Retry
+
+    def save():
+        kept = {session: done[session] for session in paths if session in done}
+        save_private_json(checkpoint, {"progress": progress, "done": kept})
+
+    if progress["status"] == "running":
+        report()
+    try:
+        for session in owed:
+            changed = modified(paths[session])
+            try:
+                send(session, changed)
+                done[session] = [changed, False]
+            except (Open, ForkPending, OSError, sqlite3.Error):
+                pass  # Not left out: the next session looks again.
+            except (ForkRefused, ValueError, TypeError, AttributeError, KeyError):
+                done[session] = [changed, True]
+                progress["skipped"] += 1
+            progress["scanned"] += 1
+            if progress["scanned"] % 10 == 0:
+                save()
+                if progress["status"] == "running":
+                    report()
+        progress["status"] = "completed"
+        report()
+    finally:
+        save()
 
 
 def main():

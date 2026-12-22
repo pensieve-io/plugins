@@ -399,8 +399,9 @@ explicitly deleted.
 
 To import the Claude Code or Codex chats already on your computers, use **Import
 earlier conversations** when you approve saving, or later in **Data →
-Connectors**, then send a message here. Each computer imports its own chats
-once: every chat in the time you choose, personal ones included. See
+Connectors**, then send a message here. Each computer imports its own chats:
+every chat in the time you choose, personal ones included. Later sessions pick up
+chats that were still open or failed to save, never ones you paused. See
 [what it leaves out](docs/conversation-capture.md#local-history-import).
 
 The MCP manifest embeds the same private header helper for Codex, whose HTTP

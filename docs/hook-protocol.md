@@ -45,7 +45,8 @@ marker stays so verification can finish. A spool that is busy leaves the last
 answer standing. The service stores none of it.
 
 From revision 4 a local installation can receive a `history_import` field, while
-the member has approved an import that this computer has not finished.
+the member has an approved import: on every prompt until this computer finishes it,
+then at each `SessionStart`, so it can look again for chats it still owes.
 The plugin removes it before the host sees the response and passes only the
 request UUID to a separate worker. `POST /hooks/history` rechecks the grant,
 records counts and returns the approved range, company and generation.

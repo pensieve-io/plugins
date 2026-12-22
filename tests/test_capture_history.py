@@ -77,6 +77,8 @@ def test_visible_text_only_masked_and_in_range(job, tmp_path, archived):
     assert progress[-1]["status"] == "completed" and progress[-1]["scanned"] == 1
     assert not list(root.glob("*.sqlite3"))
     assert sent[0]["import_id"] == grant["import_id"]
+    # Losing the checkpoint repeats the exact batch, which the service knows.
+    (root / "history-codex.json").unlink()
     run()
     assert sent[0] == sent[1]
 
@@ -259,7 +261,7 @@ def test_restart_retries_the_same_batch_without_replaying_other_files(job, tmp_p
     assert "Visible" not in checkpoint.read_text()
     run()
     assert len(sent) == 3 and sent[1] == sent[2]
-    assert not checkpoint.exists() and progress[-1]["status"] == "completed"
+    assert progress[-1]["status"] == "completed"
 
 
 def test_cancelled_before_discovery(job, monkeypatch):
@@ -330,3 +332,103 @@ def test_codex_fork_requires_a_verified_boundary(job, tmp_path):
         branches[fork.FORK][0]["capture"]["parent"]["event_id"]
         == branches[tc.SESSION][1]["event_id"]
     )
+
+
+def live(root, path, cfg, monkeypatch, marker=(True, None)):
+    monkeypatch.setattr(tc.capture, "upload", lambda *a: tc.ACCEPTED)
+    monkeypatch.setattr(tc.capture, "fetch_marker", lambda *a: marker)
+
+    def hook(event):
+        tc.capture.run_hook(
+            {"session_id": tc.SESSION, "hook_event_name": event, "transcript_path": str(path)},
+            "codex",
+            cfg,
+            root,
+        )
+
+    return hook
+
+
+def spool_state(root, **changes):
+    with tc.capture.connect_state(root, "codex", tc.SESSION) as db:
+        state = tc.capture.load_state(db)
+        state.update(changes)
+        tc.capture.save_state(db, state)
+        db.commit()
+
+
+LATER = "2026-10-05T00:00:00Z"  # After the approval in `job`.
+
+
+def test_a_finished_import_looks_again_without_repeating_itself(job, tmp_path):
+    root, _, sent, progress, run = job
+    codex(tmp_path, tc.user(), tc.hook_record(), tc.assistant())
+    run()
+    assert len(sent) == 1
+    progress.clear()
+    run()
+    # Nothing owed: no upload, and the member never sees it as importing.
+    assert len(sent) == 1 and {p["status"] for p in progress} == {"completed"}
+
+
+def test_a_chat_being_written_is_imported_by_a_later_session(job, tmp_path):
+    _, _, sent, progress, run = job
+    path = codex(tmp_path, tc.user(), tc.hook_record(), tc.assistant())
+    whole = path.read_bytes()
+    path.write_bytes(whole[:-1])
+    assert not run()
+    assert progress[-1]["status"] == "completed" and progress[-1]["skipped"] == 0
+    path.write_bytes(whole)
+    progress.clear()
+    assert run()
+    assert [p["status"] for p in progress] == ["completed", "running", "completed"]
+
+
+@pytest.mark.parametrize(
+    "lost, expected",
+    [
+        ({"unsaved_turns": 1}, True),
+        ({"capture_stopped": True, "blocked_reason": "unproven_start"}, True),
+        ({}, False),  # Live saving has it.
+        ({"unsaved_turns": 1, "history_excluded": True}, False),  # Paused at some point.
+        ({"unsaved_turns": 1, "conversation_paused": True}, False),
+        ({"capture_stopped": True, "blocked_reason": "conversation_stopped"}, False),
+        ({"capture_stopped": True, "blocked_reason": "multiple_contexts"}, False),
+    ],
+)
+def test_only_what_live_saving_lost_is_recovered(job, tmp_path, monkeypatch, lost, expected):
+    root, _, _, _, run = job
+    path = codex(tmp_path)
+    hook = live(root, path, tc.config(tmp_path), monkeypatch)
+    hook("SessionStart")
+    tc.append(
+        path,
+        *(dict(r, timestamp=LATER) for r in (tc.user("Lost"), tc.hook_record(), tc.assistant())),
+    )
+    hook("Stop")
+    spool_state(root, **lost)
+    assert bool(run()) is expected
+
+
+def test_later_work_never_shared_here_is_not_recovered(job, tmp_path, monkeypatch):
+    root, _, _, _, run = job
+    path = codex(tmp_path)
+    hook = live(root, path, tc.config(tmp_path), monkeypatch)
+    hook("SessionStart")
+    tc.append(path, tc.user("Before"), tc.assistant())
+    tc.append(path, *(dict(r, timestamp=LATER) for r in (tc.user("Personal"), tc.assistant())))
+    hook("Stop")
+    spool_state(root, capture_stopped=True, blocked_reason="unproven_start")
+    assert "Personal" not in [e["content"] for e in run()]
+
+
+def test_a_chat_kept_inside_a_machine_pause_stays_out(job, tmp_path, monkeypatch):
+    root, _, _, _, run = job
+    path = codex(tmp_path)
+    hook = live(root, path, tc.config(tmp_path), monkeypatch)
+    (root / "paused.json").touch()
+    hook("SessionStart")
+    tc.append(path, tc.user("Private"), tc.hook_record(), tc.assistant())
+    hook("Stop")
+    (root / "paused.json").unlink()
+    assert not run() and not run()

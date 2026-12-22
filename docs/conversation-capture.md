@@ -77,7 +77,7 @@ The member chooses how far back to go in the browser: 30 days, 90 days or
 everything. Every chat in that time is imported, personal ones and those
 with no recorded company included; the web page says so above the choices.
 The approval covers every computer they use this client on, including one
-connected later, and each imports its own chats once. A cloud session holds no
+connected later, and each imports its own chats. A cloud session holds no
 earlier chats and is never asked.
 
 On its next briefing each computer launches a short-lived worker. It checks
@@ -87,8 +87,22 @@ before uploading the visible prompts, replies and turn ends inside the dates.
 Tools, attachments and hidden reasoning stay local. A Claude turn from before the
 Stop hook existed counts as finished when its last reply ended with `end_turn`.
 
+Each new session looks again. The checkpoint names every chat already dealt with
+and when it last changed, so only these are read:
+
+- a chat that was still being written, or whose live turns were still queued;
+- a chat where live saving gave turns up (`unsaved_turns`) or stopped for a
+  reason of its own, such as `unproven_start`. Its work from after the approval
+  is recovered only if the chat carries this context's sharing marker, and the
+  service accepts it only for a chat it has recorded in this context.
+
+A pause is never mistaken for a failure. Pausing, and every other choice of the
+member's, leaves its own lasting mark in the chat's spool (`history_excluded`,
+`conversation_paused`, a `.paused` file or a stop reason), and a marked chat is
+left out whole, even after it is resumed.
+
 A chat is left out if it used another company or account, was paused or stopped,
-is still being written, follows a fork point that cannot be proven, or opens with
+follows a fork point that cannot be proven, or opens with
 a compaction whose original records are missing. Compaction later in a chat, a
 Codex rewind and a large record do not exclude it. A paused machine holds the
 entire import. Live hooks retain an exclusion after a pause so a later re-import
@@ -96,8 +110,8 @@ cannot publish that interval. Older hosts can lack evidence of past pauses.
 
 Imports reuse the live normaliser, secret masking, native event IDs and bounded
 upload receipts. An exact shared ancestor links a branch. Each private
-checkpoint holds counts, a request ID and a digest of the session list. If the
-list changes, discovery restarts and the service deduplicates on native IDs.
+checkpoint holds counts, a request ID and each chat's ID and time, never text. If
+it is lost, everything is sent again and the service deduplicates on native IDs.
 A later prompt retries interrupted work while the approval stands. Reopen the
 web settings to see progress, stop it or import again.
 
