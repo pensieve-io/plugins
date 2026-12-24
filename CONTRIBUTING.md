@@ -52,7 +52,7 @@ For development, use a virtual environment:
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install 'pytest>=8,<9' 'PyYAML>=6,<7' ruff
+python -m pip install -r tests/requirements.txt
 python -m pytest
 ruff check .
 ruff format --check .

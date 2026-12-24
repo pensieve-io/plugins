@@ -1,0 +1,5 @@
+# Development only. Use the same versions locally and in GitHub Actions.
+pytest==8.4.2
+PyYAML==6.0.3 ; python_version < "3.10"
+PyYAML==6.0.4 ; python_version >= "3.10"
+ruff==0.17.7
