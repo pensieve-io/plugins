@@ -120,6 +120,25 @@ test('a failed read leaves no sources row', async ($, on) => {
   expect(seen.placed).toEqual([])
 })
 
+test('every label of an open sources row stands clear of its title', async ($, on) => {
+  const transcript = '# Plugin survey\n\n**Ref:** [Transcript 12](https://app.pensieve.uk/r/4242/transcript/12)'
+  engine(on, { texts: { [READ]: transcript } })
+  await call($, { tool: READ, identifier: 'transcript:12' })
+  await $.turn.complete(turn('t1'))
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ plugin: 'pensieve', component: 'Placed', surface, props: { id: 'sources-t1', plugin: 'pensieve' } })
+    await ui.press({ key: 'toggle:sources-t1' })
+    // The label is the kind alone, unpadded, in a column that holds it, with the gap beside it.
+    expect(await ui.find({ type: 'Text', text: 'Transcript' })).toBeDefined()
+    const boxes = await ui.findAll({ type: 'Box' })
+    expect(boxes.find(box => box.props.width === 'Transcript'.length)?.text).toBe('Transcript')
+    expect(boxes.find(box => box.props.columnGap === 2)?.text).toMatch(/^Transcript.*Plugin survey$/)
+    await ui.press({ key: 'toggle:sources-t1' })
+    await ui.unmount()
+  }
+})
+
 test('an answer that read Pensieve gets one sources row, and only then', async ($, on) => {
   const seen = engine(on, { texts: { [READ]: PAGE } })
   await $.turn.complete(turn('t0'))
