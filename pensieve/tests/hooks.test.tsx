@@ -143,6 +143,33 @@ test('every label of an open sources row stands clear of its title', async ($, o
   }
 })
 
+test('a closed sources row gives up only its names, each cut to the room it has', async ($, on) => {
+  const texts: Record<string, string> = {}
+  engine(on, { texts })
+  const titles = ['Audience Permissions Design '.repeat(4).trim(), 'Build Notes', 'Access Audit', 'Hiring plan']
+  for (const [i, title] of titles.entries()) {
+    texts[READ] = `# ${title}\n\n**Ref:** [${title}](https://app.pensieve.uk/r/4242/page/${i + 1})`
+    await call($, { tool: READ, identifier: `page:${i + 1}` })
+  }
+  await $.turn.complete(turn('t1'))
+
+  for (const surface of [...SURFACES, 'mobile'] as const) {
+    const ui = await $.ui.mount({ plugin: 'pensieve', component: 'Placed', surface, props: { id: 'sources-t1', plugin: 'pensieve' } })
+    // The whole title goes to the surface, which cuts it; the mod guesses no width.
+    const cut = (await ui.findAll({ type: 'Text' })).filter(text => text.props.wrap === 'truncate-end')
+    // The test kit reads a link's address before its words.
+    expect(cut.map(text => text.text.replace(/^https:\S+\/page\/\d/, ''))).toEqual(titles.slice(0, 3))
+    // A phone wraps the cut all the same unless it is held to one row.
+    expect(cut.every(text => text.props.maxLines === (surface === 'mobile' ? 1 : undefined))).toBe(true)
+    const boxes = await ui.findAll({ type: 'Box' })
+    expect(boxes.filter(box => box.props.minWidth === 0).map(box => box.props.flexShrink)).toEqual([1, 1, 1])
+    // The count, the separators and "+1 more" keep their width.
+    const kept = boxes.filter(box => box.props.flexShrink === 0).map(box => box.text.trim())
+    expect(kept).toEqual(['֎ Read 4 Pages ▸', '·', '·', '·', '· +1 more'])
+    await ui.unmount()
+  }
+})
+
 test('an answer that read Pensieve gets one sources row, and only then', async ($, on) => {
   const seen = engine(on, { texts: { [READ]: PAGE } })
   await $.turn.complete(turn('t0'))

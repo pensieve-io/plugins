@@ -113,30 +113,44 @@ function sourcesLine(sources: PensieveRef[]): string {
  */
 export function drawSources(
   ui: Ui,
+  surface: string,
   id: string,
   sources: PensieveRef[],
   isExpanded: boolean,
   onToggle: () => Promise<unknown>,
 ): RenderElement {
   const { Box, Text, Button } = ui
+  // A phone wraps a cut line unless it is held to one row. The rest need no such
+  // hold, and with it the terminal cuts at a word, leaving uneven gaps.
+  const maxLines = surface === 'mobile' ? 1 : undefined
   const head = (
     <Box key={`row:${id}`}>
-      <Text color={BRAND}>{MARK} </Text>
-      <Button key={`toggle:${id}`} plain hover={{ scope: `row:${id}`, color: BRAND }} onPress={onToggle}>
-        {sourcesLine(sources)} <Text dimColor>{isExpanded ? OPEN : CLOSED}</Text>
-      </Button>
+      <Box flexShrink={0}>
+        <Text color={BRAND}>{MARK} </Text>
+        <Button key={`toggle:${id}`} plain hover={{ scope: `row:${id}`, color: BRAND }} onPress={onToggle}>
+          {sourcesLine(sources)} <Text dimColor>{isExpanded ? OPEN : CLOSED}</Text>
+        </Button>
+      </Box>
       {!isExpanded &&
         sources.slice(0, NAMES_SHOWN).map(read => (
-          <Box>
-            <Text dimColor>{SEP}</Text>
-            {named(ui, clip(read.title, 40), read.link)}
+          // Only the names give way. The surface cuts each with "…" at the width
+          // it really has, so the row stays one line at any size and font.
+          <Box key={`name:${id}:${read.ref}`} flexShrink={1} minWidth={0}>
+            <Box flexShrink={0}>
+              <Text dimColor>{SEP}</Text>
+            </Box>
+            <Text wrap="truncate-end" maxLines={maxLines}>
+              {named(ui, read.title, read.link)}
+            </Text>
           </Box>
         ))}
       {!isExpanded && sources.length > NAMES_SHOWN && (
-        <Text dimColor>
-          {SEP}
-          +{sources.length - NAMES_SHOWN} more
-        </Text>
+        <Box flexShrink={0}>
+          <Text dimColor>
+            {SEP}
+            +{sources.length - NAMES_SHOWN} more
+          </Text>
+        </Box>
       )}
     </Box>
   )

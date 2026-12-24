@@ -42,7 +42,8 @@ aside when it cannot draw, and Claude Code's own display takes its place.
   conversation works in and a dot for whether it is being saved. It shows from
   the session's start, and says "no context yet" until the conversation has one.
 - **Sources line:** after a turn reads an identifiable Page or source, one
-  expandable line links to each item in Pensieve.
+  expandable line links to each item in Pensieve. Closed, it shortens the names
+  with "…" to stay on one line at any width.
 - **Status card:** `/pensieve:status`, `/pensieve:pause` and
   `/pensieve:resume` answer in a card that shows whether this conversation is
   being saved and to which context, with a button to pause or resume.
