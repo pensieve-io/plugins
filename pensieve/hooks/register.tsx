@@ -328,7 +328,7 @@ export const register: Register = on => {
       return next(e)
     }
 
-    return drawSources(ui, id, sources, (await read($, expanded)).includes(id), () =>
+    return drawSources(ui, e.surface, id, sources, (await read($, expanded)).includes(id), () =>
       update($, expanded, open => (open.includes(id) ? open.filter(one => one !== id) : [...open, id])),
     )
   })
