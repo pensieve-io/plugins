@@ -36,6 +36,23 @@ REQUEST_TIMEOUT_SECONDS = 2
 MARKER = re.compile(r"<!-- pensieve-delivery token=([0-9a-f]{64}\.[0-9a-f]{32}) -->")
 GROUNDING_EVENTS = {"SessionStart", "UserPromptSubmit"}
 
+PLUGIN_TOOL_PREFIX = "mcp__plugin_pensieve_pensieve__"
+# The plugin, the hosted connector, and a server added as `pensieve`. A host
+# names the connector by its display name, with a `claude_ai_` prefix or bare
+# (seen in Claude Code cloud on 2 December 2026), or by its hostname. Headless
+# Claude Code (`claude -p`, 2.1.332 and 2.1.340) lower-cases the display name.
+# An unlisted name is never bound, so a cloud session using it never pairs.
+# Only the plugin supplies native provenance. The matchers for these
+# tools in `hooks/hooks.json` are this list as a pattern, held equal by a test.
+BOUND_TOOL_PREFIXES = (
+    PLUGIN_TOOL_PREFIX,
+    "mcp__claude_ai_Pensieve__",
+    "mcp__claude_ai_pensieve__",
+    "mcp__Pensieve__",
+    "mcp__mcp_pensieve_uk__",
+    "mcp__pensieve__",
+)
+
 
 def conversation_id(value: object) -> str | None:
     if not isinstance(value, str):
@@ -91,9 +108,7 @@ def accepted_contexts(
             or record.get("isSidechain") is not False
             or not isinstance(attachment, dict)
             or attachment.get("type") != "hook_additional_context"
-            or not isinstance(attachment.get("hookEvent"), str)
-            or attachment.get("hookEvent") not in GROUNDING_EVENTS
-            or attachment.get("hookName") != attachment.get("hookEvent")
+            or not is_grounding_hook(attachment)
         ):
             return []
         content = attachment.get("content")
@@ -124,6 +139,20 @@ def accepted_contexts(
         and item.get("type") == "input_text"
         and isinstance(item.get("text"), str)
     ]
+
+
+def is_grounding_hook(attachment: dict) -> bool:
+    """A briefing's own events: a session's start, a prompt, or a Pensieve call.
+
+    Claude names a tool hook by its tool. Any other tool's hook may be another
+    plugin's, quoting a marker it read somewhere.
+    """
+    event, name = attachment.get("hookEvent"), attachment.get("hookName")
+    if not isinstance(event, str) or not isinstance(name, str):
+        return False
+    if event == "PostToolUse":
+        return name.startswith(tuple(f"PostToolUse:{tool}" for tool in BOUND_TOOL_PREFIXES))
+    return event in GROUNDING_EVENTS and name == event
 
 
 def compaction_boundary(

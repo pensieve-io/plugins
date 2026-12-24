@@ -187,13 +187,19 @@ def test_host_adapters_use_command_briefing_and_preserve_capture(client, filenam
         assert binding["matcher"] == "^mcp__(" + "|".join(servers) + ")__.*$"
         assert re.fullmatch(binding["matcher"], "mcp__Pensieve__search")
         assert not re.fullmatch(binding["matcher"], "mcp__pensieve-dev__search")
+        # The same calls may be followed by the briefing they made available.
+        [mid_turn] = hooks["PostToolUse"][1:]
+        assert mid_turn["matcher"] == binding["matcher"]
+        [briefing] = mid_turn["hooks"]
+        assert "context_briefing.py" in briefing["command"]
+        assert briefing["timeout"] > context_briefing.HOOK_BUDGET_SECONDS
     # Every subagent type is briefed, from local state alone: no capture hook.
     [subagent] = hooks["SubagentStart"]
     assert "matcher" not in subagent
     [briefing] = subagent["hooks"]
     assert "context_briefing.py" in briefing["command"]
     # Anchors watch the shell tool only, which both hosts name `Bash`.
-    assert len(hooks["PostToolUse"]) == 1
+    assert len(hooks["PostToolUse"]) == (2 if client == "claude" else 1)
     assert hooks["PostToolUse"][0]["matcher"] == "^Bash$"
     [anchor] = hooks["PostToolUse"][0]["hooks"]
     assert "git_anchor.py" in anchor["command"]

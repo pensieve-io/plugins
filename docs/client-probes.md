@@ -1,5 +1,19 @@
 # Client hook probes
 
+## Briefing after a Pensieve call — 24 December 2026
+
+`probe_claude_hooks.py` gained one case and three checks, run on **Claude Code
+2.1.358** with the packaged hooks and the usual synthetic local services. All
+twenty-one hook and briefing checks passed.
+
+| Question | Observed |
+| --- | --- |
+| Does `PostToolUse` `additionalContext` after an MCP call reach the model in the same turn? | Yes. With the service still awaiting a company at the prompt, the briefing was in the model request that followed the call. |
+| How does the transcript record it? | As a `hook_additional_context` attachment with `hookEvent` `PostToolUse` and `hookName` `PostToolUse:<tool>`, where the other two events use the bare event name. The receipt reader returned its token. |
+| Is a conversation whose company is settled asked again? | No. Its call was followed by no briefing request. |
+
+Not probed: a real cloud session pairing on its first call, Cowork and desktop.
+
 ## OpenAI plugin setup and skill discovery — 10 December 2026
 
 Installed the candidate from a local marketplace in two fresh, isolated Codex

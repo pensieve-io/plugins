@@ -17,6 +17,7 @@ import queue
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import uuid
@@ -24,14 +25,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pensieve/scripts"))
+from context_receipt import latest_receipt  # noqa: E402
+
 MARKER = "PENSIEVE_SYNTHETIC_GROUNDING_"
 RECEIPT_TOKEN = "a" * 64 + "." + "b" * 32
+MID_TURN_TOKEN = "c" * 64 + "." + "d" * 32
 CAPTURE_OWNER = "353e0b53-8178-4a3c-8d40-a07414144741"
 CAPTURE_KEY = "pcap_" + "a" * 43
 SUBAGENT_TASK = "Synthetic subagent task."
 # The call the model fixture makes for each prompt: tool-name suffix and input.
 TOOL_PROMPTS = {
     "Synthetic ordinary tool probe": ("__ordinary", {"ordinary": True}),
+    "Synthetic first company probe": ("__ordinary", {"ordinary": True}),
     "Synthetic read tool probe": ("__search", {"query": "synthetic"}),
     "Synthetic write tool probe": ("__save_data", {"title": "synthetic"}),
     "Synthetic subagent probe": (
@@ -54,6 +60,8 @@ class ModelStub(BaseHTTPRequestHandler):
     binding_requests: ClassVar[list[dict[str, Any]]] = []
     capture_enabled = False
     fail_hook: bool = False
+    # A member of several contexts: no company until a call names one.
+    awaits_company: bool = False
     interrupt_waiting = threading.Event()
     release_interrupted = threading.Event()
 
@@ -97,8 +105,21 @@ class ModelStub(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             event, source = body["event"], body.get("source", "")
+            if self.awaits_company and event != "PostToolUse":
+                self.reply_json(
+                    {
+                        "awaiting_company": True,
+                        "hookSpecificOutput": {
+                            "hookEventName": event,
+                            "additionalContext": "Synthetic roster.\n"
+                            f"<!-- pensieve-delivery token={RECEIPT_TOKEN} -->",
+                        },
+                    }
+                )
+                return
+            token = MID_TURN_TOKEN if event == "PostToolUse" else RECEIPT_TOKEN
             content = "Pensieve is the company's shared, curated context layer.\n"
-            content += f"{MARKER}{event}_{source}\n<!-- pensieve-delivery token={RECEIPT_TOKEN} -->"
+            content += f"{MARKER}{event}_{source}\n<!-- pensieve-delivery token={token} -->"
             if event == "UserPromptSubmit":
                 content += (
                     "\n<!-- pensieve-capture-context "
@@ -502,6 +523,7 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
         )
         session = str(uuid.uuid4())
         failed_session = str(uuid.uuid4())
+        choosing_session = str(uuid.uuid4())
         common = [
             claude,
             "-p",
@@ -533,6 +555,11 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                 ("after_compact", ["--resume", session], "Synthetic post-compaction prompt."),
                 ("fork", ["--resume", session, "--fork-session"], "Synthetic fork prompt."),
                 ("ordinary_tool", [], "Synthetic ordinary tool probe."),
+                (
+                    "first_company",
+                    ["--session-id", choosing_session],
+                    "Synthetic first company probe.",
+                ),
                 # Neither tool is pre-approved: only the hook's decision can run one.
                 ("read_tool", [], "Synthetic read tool probe."),
                 ("write_tool", [], "Synthetic write tool probe."),
@@ -541,6 +568,7 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                 ("retry_after_failure", ["--resume", failed_session], "Synthetic retry hook."),
             ]:
                 ModelStub.fail_hook = label == "hook_failure"
+                ModelStub.awaits_company = label == "first_company"
                 before = len(ModelStub.requests)
                 before_mcp = len(ModelStub.mcp_requests)
                 before_briefing = len(ModelStub.briefing_requests)
@@ -733,8 +761,10 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                             for event in captured
                             if event["kind"] in {"tool_call", "tool_result"}
                         ]
-                        # One call and its result for each case that makes one.
-                        == ["probe_tool_call"] * (2 * len(TOOL_PROMPTS)),
+                        # One call and its result for each case that makes one, but
+                        # for the first-company case: its prompt names no
+                        # destination, so that turn is not uploaded.
+                        == ["probe_tool_call"] * (2 * (len(TOOL_PROMPTS) - 1)),
                     }
                 )
                 for segment in {body["segment_id"] for body in accepted.values()}:
@@ -767,6 +797,10 @@ def run_probe(claude: str, *, capture: bool = False) -> dict[str, Any]:
                             }
                         )
                         db.close()
+            report["mid_turn_receipts"] = [
+                latest_receipt(str(path), choosing_session, "claude")
+                for path in (root / "config").rglob(f"{choosing_session}.jsonl")
+            ]
             report["transcript_markers"] = []
             report["compaction_records"] = []
             report["transcript_record_types"] = []
@@ -848,6 +882,14 @@ def verify_report(report: dict[str, Any]) -> dict[str, bool]:
             binding["tool_use_id"] == ordinary["params"]["_meta"]["claudecode/toolUseId"]
             for binding in report["binding_requests"]
         ),
+        # The model request after the call holds the briefing, and the host's own
+        # transcript shows it in the shape the receipt reader accepts.
+        "first_company_briefed_in_the_same_turn": cases["first_company"]["grounding_delivered"]
+        and [entry["event"] for entry in cases["first_company"]["briefings"]]
+        == ["SessionStart", "UserPromptSubmit", "PostToolUse"],
+        "mid_turn_briefing_acknowledged": report["mid_turn_receipts"] == [(MID_TURN_TOKEN, "ack")],
+        "settled_company_not_briefed_again": "PostToolUse"
+        not in [entry["event"] for entry in cases["ordinary_tool"]["briefings"]],
         "briefing_tool_absent": all(
             entry.get("params", {}).get("name") != "context_briefing"
             for entry in report["mcp_events"]

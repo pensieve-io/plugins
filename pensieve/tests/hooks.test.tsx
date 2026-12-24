@@ -19,6 +19,10 @@ function typed(name: string, args = '') {
   return { expansion_type: 'slash_command', command_name: name, command_args: args, prompt: '' } as const
 }
 
+function finished(tool_name: string, tool_use_id: string) {
+  return { tool_name, tool_use_id, tool_input: {}, tool_response: '' }
+}
+
 function turn(turnId: string) {
   return { turnId, reason: 'answer', answer: 'Done.', durationMs: 1200, isAborted: false } as const
 }
@@ -201,6 +205,13 @@ test("the mod's own fetches bind nothing and are not the conversation's", async 
     hold: { entered, released },
   })
 
+  const followed: string[] = []
+  on('classic.PostToolUse', (_, e) => {
+    followed.push(e.tool_use_id)
+
+    return {}
+  })
+
   // The plugin names the context by id alone, so the mod lists the member's
   // own for its name. While that fetch is in flight, a session raises it as a
   // tool call under a mod's id.
@@ -209,8 +220,12 @@ test("the mod's own fetches bind nothing and are not the conversation's", async 
   await call($, { tool: listing, tool_use_id: 'toolu_plugin_fetch' })
   // The model's own call in the same moment is still heard.
   await call($, { tool: READ, tool_use_id: 'toolu_01model', identifier: 'page:23' })
+  // Nor may the fetch take the briefing the plugin delivers after a call.
+  await $.classic.PostToolUse(finished(listing, 'toolu_plugin_fetch'))
+  await $.classic.PostToolUse(finished(READ, 'toolu_01model'))
   release()
   await asking
+  expect(followed).toEqual(['toolu_01model'])
   expect(seen.bound).toEqual(['toolu_01model'])
   expect(seen.asked).toEqual([{ tool: 'list_contexts' }])
 
@@ -228,6 +243,19 @@ test("the mod's own fetches bind nothing and are not the conversation's", async 
   // With no fetch in flight, a call under a mod's id is another mod's: heard as any call.
   await call($, { tool: listing, tool_use_id: 'toolu_plugin_other' })
   expect(seen.bound).toEqual(['toolu_01model', 'toolu_plugin_read', 'toolu_plugin_other'])
+})
+
+test('a briefing that follows a call names the company at once', async ($, on) => {
+  engine(on)
+  on('session.id', () => ({ value: 'session-1' }))
+  const note = 'Context: 4242. This conversation works in this company: pass context_id=4242 on Pensieve tools.\nContext name: Harbour Analytics'
+  on('classic.PostToolUse', () => ({ additionalContext: [note] }))
+
+  // Another tool's context is not Pensieve's word.
+  await $.classic.PostToolUse(finished('Bash', 'toolu_01bash'))
+  expect(await indicator($)).not.toContain('Harbour Analytics')
+  await $.classic.PostToolUse(finished(READ, 'toolu_01model'))
+  expect(await indicator($)).toContain('Harbour Analytics')
 })
 
 // What the cell beside the prompt says, or null where the mod draws none.
