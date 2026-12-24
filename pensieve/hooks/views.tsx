@@ -56,6 +56,25 @@ function action({ Text, Link }: Ui, label: string, href: string): RenderElement 
   )
 }
 
+/** The columns the longest of these labels takes. */
+function columnsOf(labels: string[]): number {
+  return Math.max(0, ...labels.map(label => label.length))
+}
+
+// One line of a list: a dim label in a column of its own, then the value. The
+// column and the gap are layout, not spaces: the apps draw in a proportional
+// font, where padded text lines up with nothing.
+function labelled({ Box, Text }: Ui, label: string, columns: number, value: RenderElement, key?: string): RenderElement {
+  return (
+    <Box key={key} paddingLeft={2} columnGap={2}>
+      <Box width={columns} flexShrink={0}>
+        <Text dimColor>{label}</Text>
+      </Box>
+      {value}
+    </Box>
+  )
+}
+
 const OPEN_IN_APP = `${APP} open in Pensieve`
 
 function clip(text: string, width: number): string {
@@ -124,17 +143,14 @@ export function drawSources(
   if (!isExpanded) {
     return head
   }
-  const label = (text: string) => <Text dimColor>{`  ${text.padEnd(9)}`}</Text>
+  const columns = columnsOf(sources.map(read => KIND[read.kind]))
 
   return (
     <Box flexDirection="column">
       {head}
-      {sources.map(read => (
-        <Box key={`read:${id}:${read.ref}`}>
-          {label(KIND[read.kind])}
-          {named(ui, read.title, read.link)}
-        </Box>
-      ))}
+      {sources.map(read =>
+        labelled(ui, KIND[read.kind], columns, named(ui, read.title, read.link), `read:${id}:${read.ref}`),
+      )}
     </Box>
   )
 }
@@ -215,7 +231,7 @@ export function drawStatus(
       .filter(([name]) => name !== 'Saving' && name !== 'Reason')
       .map(([name, value]): [string, string] => [name, name === 'Context' ? (where ?? value) : value]),
   ]
-  const width = Math.max(0, ...rows.map(([name]) => name.length)) + 2
+  const columns = columnsOf(rows.map(([name]) => name))
   const act = capture.saving === 'on' ? actions.onPause : capture.saving === 'paused' ? actions.onResume : undefined
 
   return (
@@ -224,12 +240,14 @@ export function drawStatus(
         <Text color={BRAND}>{MARK}</Text> Pensieve <Text color={state.color}>{ON}</Text>{' '}
         {isAsking ? <Text dimColor>Loading…</Text> : state.word}
       </Text>
-      {rows.map(([name, value]) => (
-        <Box>
-          <Text dimColor>{`  ${name.padEnd(width)}`}</Text>
-          {/^https:\/\/\S+$/.test(value) ? action(ui, OPEN_IN_APP, value) : <Text>{value}</Text>}
-        </Box>
-      ))}
+      {rows.map(([name, value]) =>
+        labelled(
+          ui,
+          name,
+          columns,
+          /^https:\/\/\S+$/.test(value) ? action(ui, OPEN_IN_APP, value) : <Text>{value}</Text>,
+        ),
+      )}
       {act !== undefined && (
         <Box key="act">
           <Text>{'  '}</Text>
