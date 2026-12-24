@@ -379,7 +379,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for checks, client probes, the
 
 Native MCP sign-in authorises the installation during connection discovery. In Claude's cloud
 sessions (Claude Code on the web, Cowork, chat) it pairs on the first Pensieve tool
-call instead, with no click. A Claude Code cloud environment must allow
+call instead, with no click, and the company briefing follows that call. A Claude Code cloud environment must allow
 `mcp.pensieve.uk` in its network access (**Edit cloud environment → Network
 access → Allowed domains**). The default environment blocks it: Pensieve's tools
 still answer, but the plugin cannot load the briefing, pair or save, and says so.

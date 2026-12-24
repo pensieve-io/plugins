@@ -434,7 +434,7 @@ def test_the_context_name_is_kept_for_status_and_never_reaches_the_host(setup, m
 def test_every_briefing_names_the_hook_revision(setup, event):
     path, calls = setup
     briefing.run_hook(payload(event), "codex", path)
-    assert calls[-1][3]["hook_revision"] == briefing.HOOK_REVISION == 4
+    assert calls[-1][3]["hook_revision"] == briefing.HOOK_REVISION == 5
 
 
 def stop_spool(root, reason, *, client="codex"):
@@ -565,7 +565,10 @@ def test_an_unpaired_prompt_asks_for_one_pensieve_call(setup, monkeypatch):
     path, _calls = setup
     monkeypatch.setattr(briefing, "request", lambda *_a, **_k: (403, None))
     result = briefing.run_hook(payload(), "claude", path)
-    assert "call `list_contexts` once" in result["hookSpecificOutput"]["additionalContext"]
+    text = result["hookSpecificOutput"]["additionalContext"]
+    assert "call `list_contexts` once" in text
+    # The turn that makes the call gets the briefing; none has to wait for the next.
+    assert "arrives after that call" in text and "next prompt" not in text
 
 
 def claude_call(path, tool_name, **extra):
@@ -733,6 +736,138 @@ def briefed(path, context=True, owner=OWNER):
     if context:
         state["context"] = {"id": 497, "name": "Example Ltd"}
     config.save_private_json(briefing.state_path(path, "claude", SESSION), state)
+
+
+def after_call(path, tool=PLUGIN_TOOL + "read", client="claude", **extra):
+    event = dict(payload("PostToolUse"), tool_name=tool, tool_use_id="toolu_after", **extra)
+    return briefing.run_hook(event, client, path)
+
+
+def requests_sent(calls):
+    return [entry[3] for entry in calls if entry[0] == "request"]
+
+
+def test_the_first_pensieve_call_of_an_unpaired_session_is_followed_by_the_briefing(
+    setup, monkeypatch
+):
+    """A cloud machine pairs on the call itself, after its prompt went unbriefed."""
+    path, calls = setup
+    answer, paired = briefing.request, False
+
+    def request(endpoint, key, body, **kwargs):
+        if endpoint == briefing.CONNECTION_ENDPOINT:
+            identity = {"user_id": OWNER, "installation_id": TURN, "client": "claude"}
+            return (200, identity) if paired else (403, None)
+        return answer(endpoint, key, body, **kwargs)
+
+    monkeypatch.setattr(briefing, "request", request)
+    prompt = briefing.run_hook(payload(), "claude", path)["hookSpecificOutput"]
+    assert "company primer" not in prompt["additionalContext"]
+    paired = True
+    result = after_call(path)["hookSpecificOutput"]
+    assert result == {"hookEventName": "PostToolUse", "additionalContext": "company primer"}
+    assert requests_sent(calls)[-1]["event"] == "PostToolUse"
+    state = briefing.read_state(briefing.state_path(path, "claude", SESSION))
+    assert state["briefed_user_id"] == OWNER and "needs_refresh" not in state
+    # Once: the next call costs no request, and the next prompt no second copy.
+    calls.clear()
+    assert after_call(path) == {}
+    assert calls == []
+    briefing.run_hook(payload(), "claude", path)
+    assert "force_refresh" not in requests_sent(calls)[-1]
+
+
+def test_a_roster_is_followed_by_the_company_once_a_call_settles_it(setup, monkeypatch):
+    path, _calls = setup
+    briefed(path)
+    company = None
+
+    def request(_endpoint, _key, body, **_kwargs):
+        sent.append(body["event"])
+        reply = {} if company else {"awaiting_company": True}
+        if company or body["event"] != "PostToolUse":
+            reply["hookSpecificOutput"] = {
+                "hookEventName": body["event"],
+                "additionalContext": company or "roster",
+            }
+        return 200, reply
+
+    sent = []
+    monkeypatch.setattr(briefing, "request", request)
+    # The host is never shown the field.
+    assert set(briefing.run_hook(payload(), "claude", path)) == {"hookSpecificOutput"}
+    # `list_contexts` names no company, so nothing is added and the next call asks again.
+    assert after_call(path, PLUGIN_TOOL + "list_contexts") == {}
+    company = "company primer"
+    assert after_call(path)["hookSpecificOutput"]["additionalContext"] == "company primer"
+    assert after_call(path) == {}
+    assert sent == ["UserPromptSubmit", "PostToolUse", "PostToolUse"]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"agent_id": "agent-abc123"},  # A subagent's window is not the conversation's.
+        {"client": "codex"},
+        {"tool": "Bash"},
+        {"tool": "mcp__other__read"},
+    ],
+)
+def test_only_the_conversations_own_pensieve_call_is_followed_by_a_briefing(setup, extra):
+    path, calls = setup
+    assert after_call(path, **extra) == {}
+    assert calls == []
+
+
+@pytest.mark.parametrize("answer", [403, 422, 503, "unavailable", "root_unavailable"])
+def test_a_failed_briefing_after_a_call_is_silent_and_changes_nothing(setup, monkeypatch, answer):
+    path, _calls = setup
+    briefed(path)
+    file = briefing.state_path(path, "claude", SESSION)
+    config.save_private_json(file, briefing.read_state(file) | {"awaiting_company": True})
+    before = file.read_text()
+    sent = []
+
+    def request(_endpoint, _key, body, **_kwargs):
+        sent.append(body)
+        if answer != "root_unavailable":
+            return answer, None
+        output = {"hookEventName": body["event"], "additionalContext": "Root unavailable."}
+        return 200, {"briefing_available": False, "hookSpecificOutput": output}
+
+    monkeypatch.setattr(briefing, "request", request)
+    assert after_call(path) == {}
+    # An older service refuses the event itself, so no smaller body is tried.
+    assert len(sent) == 1
+    assert file.read_text() == before
+
+
+def test_an_unpaired_call_is_followed_by_nothing(setup, monkeypatch):
+    path, _calls = setup
+    monkeypatch.setattr(briefing, "request", lambda *_a, **_k: (403, None))
+    assert after_call(path) == {}
+
+
+def test_a_briefing_follows_a_call_with_a_large_result_and_never_reports_unreadable_state(
+    setup, monkeypatch, capsys
+):
+    path, _calls = setup
+    briefed(path)
+    briefing.state_path(path, "claude", SESSION).unlink()
+
+    def run():
+        event = dict(
+            payload("PostToolUse"), tool_name=PLUGIN_TOOL + "read", tool_response="x" * 200_000
+        )
+        raw = io.BytesIO(json.dumps(event).encode())
+        monkeypatch.setattr("sys.stdin", type("Input", (), {"buffer": raw})())
+        monkeypatch.setattr("sys.argv", ["briefing", "--client", "claude", "--config", str(path)])
+        briefing.main()
+        return json.loads(capsys.readouterr().out)
+
+    assert run()["hookSpecificOutput"]["additionalContext"] == "company primer"
+    briefing.state_path(path, "claude", SESSION).chmod(0o644)
+    assert run() == {}
 
 
 def subagent(path, client="claude", session=SESSION):

@@ -127,6 +127,18 @@ async function callPensieve($: EngineInterface, tool: string, args: Record<strin
   throw failure
 }
 
+// Whether a call is one this mod is making for itself.
+async function isOwnFetch($: EngineInterface, name: string, id: string): Promise<boolean> {
+  const tool = pensieveTool(name)
+
+  return (
+    tool !== null &&
+    FETCHED.includes(tool.name) &&
+    id.startsWith(MOD_CALL) &&
+    (await read($, fetches)) > 0
+  )
+}
+
 async function setCapture($: EngineInterface, known: Partial<PensieveCapture>): Promise<void> {
   // The plugin names a context "Name - id", or by its id alone where it holds
   // no name: the id is kept either way, and the name shown where there is one.
@@ -257,15 +269,22 @@ export const register: Register = on => {
   // conversation, and the server then counts the call as the conversation
   // using that company. The mod's own fetches must bind nothing, so the hooks
   // beneath never hear them. The call still runs: no answer is no decision.
-  on('classic.PreToolUse', async ($, e, next) => {
-    const tool = pensieveTool(String(e.tool))
-    const isOwn =
-      tool !== null &&
-      FETCHED.includes(tool.name) &&
-      e.tool_use_id.startsWith(MOD_CALL) &&
-      (await read($, fetches)) > 0
+  on('classic.PreToolUse', async ($, e, next) =>
+    (await isOwnFetch($, String(e.tool), e.tool_use_id)) ? {} : next(e),
+  ).catch(($, e, next) => next(e))
 
-    return isOwn ? {} : next(e)
+  // After one of the conversation's own calls the plugin may deliver the
+  // briefing. After a fetch it would reach no one and count as delivered.
+  on('classic.PostToolUse', async ($, e, next) => {
+    if (await isOwnFetch($, e.tool_name, e.tool_use_id)) {
+      return {}
+    }
+    const answered = await next(e)
+    if (pensieveTool(e.tool_name) !== null) {
+      await readBriefing($, answered.additionalContext)
+    }
+
+    return answered
   }).catch(($, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {

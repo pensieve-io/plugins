@@ -42,7 +42,8 @@ def connect_message(client: str) -> str:
     return (
         "The Pensieve plugin's hooks connect on this conversation's first Pensieve tool call. "
         "If Pensieve's tools are available, call `list_contexts` once before answering; the "
-        "company briefing then loads from the next prompt. Otherwise authenticate or reconnect "
+        "company briefing then arrives after that call or, with several contexts, after the first "
+        "that names one. Otherwise authenticate or reconnect "
         "the Pensieve plugin in /mcp. Transcript sharing is a separate choice. If revoked or switching accounts, reset the plugin connection first: https://github.com/pensieve-io/plugins#reset-a-connection"
         if client == "claude"
         else "Authenticate the Pensieve plugin in the harness's MCP settings (or run `codex mcp login pensieve`), "

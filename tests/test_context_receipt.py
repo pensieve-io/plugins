@@ -103,6 +103,26 @@ def test_claude_requires_grounding_attachment_shape(tmp_path, change):
     assert receipt.latest_receipt(str(path), SESSION, "claude") is None
 
 
+@pytest.mark.parametrize(
+    "hook_name,accepted",
+    [
+        ("PostToolUse:mcp__plugin_pensieve_pensieve__read", True),
+        ("PostToolUse:mcp__Pensieve__list_contexts", True),
+        # Any other tool's hook may quote a marker it read somewhere.
+        ("PostToolUse:Bash", False),
+        ("PostToolUse:mcp__other__read", False),
+        ("PostToolUse", False),
+        (None, False),
+    ],
+)
+def test_a_briefing_after_a_pensieve_call_is_a_receipt(tmp_path, hook_name, accepted):
+    record = claude_record(NEW_TOKEN)
+    record["attachment"].update(hookEvent="PostToolUse", hookName=hook_name)
+    path = transcript(tmp_path, [claude_record(), record])
+    expected = NEW_TOKEN if accepted else TOKEN
+    assert receipt.latest_receipt(str(path), SESSION, "claude") == (expected, "ack")
+
+
 @pytest.mark.parametrize("session_id", [OTHER_SESSION, None, "invalid"])
 def test_codex_requires_matching_file_identity(tmp_path, session_id):
     header = {"type": "session_meta", "payload": {"id": session_id}}

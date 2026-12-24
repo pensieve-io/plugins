@@ -28,8 +28,9 @@ from capture_config import (
     valid_uuid,
 )
 from context_receipt import (
+    BOUND_TOOL_PREFIXES,
     DELIVERY_ENDPOINT,
-    MAX_INPUT_BYTES,
+    PLUGIN_TOOL_PREFIX,
     conversation_id,
     fallback_primer,
     json_object,
@@ -54,7 +55,9 @@ RECALL_ENDPOINT = "https://mcp.pensieve.uk/hooks/recall"
 MARKER_ENDPOINT = "https://mcp.pensieve.uk/hooks/marker"
 # Bumped whenever hook behaviour the service relies on changes, so a briefing
 # can ask an older installation to update its plugin.
-HOOK_REVISION = 4
+HOOK_REVISION = 5
+# A `PostToolUse` payload carries the whole result of the call it follows.
+MAX_INPUT_BYTES = 1024 * 1024
 # Fields an older service, whose request model forbids unknown fields, refuses.
 OPTIONAL_BRIEFING_FIELDS = ("hook_revision", "not_saving")
 STOP_REASON = re.compile(r"[a-z_]{1,50}")
@@ -161,23 +164,6 @@ def read_state(path: Path) -> dict:
         raise ValueError("Invalid briefing context")
     return value
 
-
-PLUGIN_TOOL_PREFIX = "mcp__plugin_pensieve_pensieve__"
-# The plugin, the hosted connector, and a server added as `pensieve`. A host
-# names the connector by its display name, with a `claude_ai_` prefix or bare
-# (seen in Claude Code cloud on 2 December 2026), or by its hostname. Headless
-# Claude Code (`claude -p`, 2.1.332 and 2.1.340) lower-cases the display name.
-# An unlisted name is never bound, so a cloud session using it never pairs.
-# Only the plugin supplies native provenance. The `PreToolUse` matcher in
-# `hooks/hooks.json` is this list as a pattern; a package test holds them equal.
-BOUND_TOOL_PREFIXES = (
-    PLUGIN_TOOL_PREFIX,
-    "mcp__claude_ai_Pensieve__",
-    "mcp__claude_ai_pensieve__",
-    "mcp__Pensieve__",
-    "mcp__mcp_pensieve_uk__",
-    "mcp__pensieve__",
-)
 
 # What the host reports for a call to the plugin's own server. Only the host
 # sets it, so it is the one proof that a tool is Pensieve's and not a server
@@ -315,7 +301,19 @@ SUBAGENT_PRIMER = (
 )
 
 
+def awaits_briefing(state: dict, user_id: str) -> bool:
+    """Whether a Pensieve call may have just made a briefing available.
+
+    Either none has reached this window (a cloud session pairs on its first
+    call), or the one that did had no company to give yet.
+    """
+    return state.get("briefed_user_id") != user_id or state.get("awaiting_company") is True
+
+
 def failure(event: str, client: str, session: str | None, reason: str = "") -> dict:
+    if event == "PostToolUse":
+        # The call itself worked, and the next one or the next prompt asks again.
+        return {}
     if event == "PreToolUse":
         return {
             "hookSpecificOutput": {
@@ -404,7 +402,13 @@ def run_hook(
 ) -> dict:
     started = time.monotonic()
     event = payload.get("hook_event_name")
-    if event not in {"SessionStart", "UserPromptSubmit", "PreToolUse", "SubagentStart"}:
+    if event not in {
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "SubagentStart",
+    }:
         return {}
     session = conversation_id(payload.get("session_id"))
     if event == "SubagentStart":
@@ -428,6 +432,14 @@ def run_hook(
         tool_id = payload.get("tool_use_id")
         if not isinstance(tool_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", tool_id):
             return failure(event, client, session)
+    mid_turn = event == "PostToolUse"
+    # A subagent's window is not the conversation's: it has its own primer.
+    if mid_turn and (
+        client != "claude"
+        or payload.get("agent_id") is not None
+        or not str(payload.get("tool_name", "")).startswith(BOUND_TOOL_PREFIXES)
+    ):
+        return {}
     # The native MCP header helper reads this same private proof on connect.
     # Missing registration never launches another authentication flow or leaks
     # a secret through hook output. The member uses the harness's normal login.
@@ -463,6 +475,10 @@ def run_hook(
     path = state_path(config, client, session)
     with private_lock(path.with_suffix(".lock")):
         state = read_state(path)
+        if mid_turn and not awaits_briefing(state, profile["user_id"]):
+            # Almost every call ends here, on local files alone. The lock has
+            # parallel calls' hooks deliver one briefing between them.
+            return {}
         needs_refresh = (
             state.get("needs_refresh") is True or state.get("user_id") != profile["user_id"]
         )
@@ -470,7 +486,9 @@ def run_hook(
         if event == "SessionStart":
             # A new, resumed, cleared or compacted window holds no briefing yet.
             state.pop("briefed_user_id", None)
-        save_private_json(path, state)
+        if not mid_turn:
+            # Nothing is owed after a call, so a failure there changes nothing.
+            save_private_json(path, state)
         receipt = latest_receipt(payload.get("transcript_path"), session, client)
         force = needs_refresh or event == "SessionStart" or receipt is None or receipt[1] == "reset"
         if receipt:
@@ -503,7 +521,8 @@ def run_hook(
             body["not_saving"] = reason
         code, result = request(endpoint, key, body)
         remaining = started + HOOK_BUDGET_SECONDS - time.monotonic()
-        legacy = code == 422 and remaining >= MIN_RETRY_SECONDS
+        # A service that refuses this event outright has nothing to be asked twice.
+        legacy = code == 422 and not mid_turn and remaining >= MIN_RETRY_SECONDS
         if legacy:
             # An older service refuses fields it does not know; ask once more
             # with only the fields every service accepts.
@@ -514,6 +533,10 @@ def run_hook(
         if code == 200 and isinstance(result, dict):
             available = result.pop("briefing_available", True) is True
             grant = result.pop("history_import", None)
+            awaiting = result.pop("awaiting_company", None) is True
+            if mid_turn and (not available or "hookSpecificOutput" not in result):
+                return {}  # No company yet, or none that could be read.
+            state["awaiting_company"] = awaiting
             if (
                 endpoint == BRIEFING_ENDPOINT
                 and config == CONFIG_PATH
@@ -553,7 +576,8 @@ def run_hook(
                     state["briefed_user_id"] = profile["user_id"]
                 save_private_json(path, state)
                 return result
-        save_private_json(path, state)
+        if not mid_turn:
+            save_private_json(path, state)
         print(
             f"Pensieve briefing unavailable ({code}); automatic retry remains enabled.",
             file=sys.stderr,

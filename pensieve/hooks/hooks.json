@@ -105,6 +105,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "^mcp__(plugin_pensieve_pensieve|claude_ai_Pensieve|claude_ai_pensieve|Pensieve|mcp_pensieve_uk|pensieve)__.*$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/context_briefing.py\" --client claude",
+            "timeout": 10
+          }
+        ]
       }
     ]
   },

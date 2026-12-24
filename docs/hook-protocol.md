@@ -13,7 +13,8 @@ that calls one. Native MCP discovery registers the private installation proof
 alongside verified OAuth; transcript sharing remains independently optional.
 
 Hook adapters send `client` (`claude` or `codex`), the host `session_id` UUID,
-and the actual `event` (`SessionStart` or `UserPromptSubmit`). Optional `source`
+and the actual `event` (`SessionStart`, `UserPromptSubmit` or
+[`PostToolUse`](#briefing-after-a-call)). Optional `source`
 records startup/clear/compact; Codex's `turn_id` preserves native capture
 attribution. A private `delivery_id` UUID is stable during the host run and
 renews at SessionStart. `force_refresh` restores grounding after compaction,
@@ -26,7 +27,7 @@ agent's branch arrive after a shell command instead, through
 [branch recall](#branch-recall).
 
 Every briefing also sends `hook_revision`, an integer (`HOOK_REVISION` in
-`context_briefing.py`, currently 4). It is bumped whenever hook behaviour the
+`context_briefing.py`, currently 5). It is bumped whenever hook behaviour the
 service relies on changes, such as a new request field or hook; a service whose
 minimum is higher adds one line to the briefing asking the member to update the
 plugin. A service older than `hook_revision` refuses unknown fields with 422, so
@@ -69,6 +70,31 @@ other capture handlers may run concurrently. The server assembles company
 content, enforces current membership and permissions, and owns each
 conversation's briefing context and capture destination. No company content is
 cached locally.
+
+### Briefing after a call
+
+Two conversations start without their company's briefing: a cloud session, whose
+installation pairs on its first Pensieve call, and one whose member has several
+contexts, which is given only the list of them until a call names one. In Claude
+Code a `PostToolUse` hook on the same tools `PreToolUse` binds then asks for the
+briefing with `event: "PostToolUse"`, so it arrives in the turn that made the
+call. It arrives once.
+
+- The hook first reads the conversation's private state. It makes no request when
+  a briefing was already delivered, unless the service marked that one
+  `awaiting_company: true` (sent from `hook_revision` 5, and consumed by the script).
+- While no company is settled the service answers without a
+  `hookSpecificOutput`, so the list of contexts is never repeated and the next
+  call asks again.
+- It is silent on every failure and leaves the state as it was: the call itself
+  worked, and the next call or prompt asks again. A 422, from a service that does
+  not know the event, is not retried.
+- It carries no capture marker. The turn's own arrives at Stop, as for any turn
+  whose prompt went without one.
+- A subagent's calls are not followed by it: the briefing belongs to the
+  conversation's own window.
+
+Codex pairs before its first prompt and has no such hook.
 
 Installation credentials are user/client scoped and follow the conversation's
 briefing context, subject to current membership and permissions. Tools route by
@@ -163,8 +189,8 @@ conversation (`briefed_user_id` equals the paired profile's account).
 The text holds no company content, link, delivery token or capture marker, so
 the rule that no company content is cached locally stands, and neither the
 receipt reader nor the capture reader can take it for a delivery or an
-attribution: both accept only `SessionStart` and `UserPromptSubmit` hook
-context outside a sidechain. Naming the bound context keeps a subagent's reads
+attribution: both accept only `SessionStart`, `UserPromptSubmit` and, after a
+Pensieve tool, `PostToolUse` hook context outside a sidechain. Naming the bound context keeps a subagent's reads
 in it; capture still reads subagent transcripts and stops at a second company.
 Each client reads its own briefing state, so a conversation briefed in one is
 not briefed in the other.
@@ -173,9 +199,10 @@ not briefed in the other.
 
 The Claude Code hooks module fetches `list_contexts` itself, until one
 listing succeeds, to name a context it knows only by id. That call is kept from every
-`PreToolUse` hook beneath the module, this plugin's binding hook included, and
-so from a member's own `PreToolUse` hooks too: a fetch the conversation did not
-make is not the conversation's use of a company. The module makes no other call, reads and writes no file, and
+`PreToolUse` and `PostToolUse` hook beneath the module, this plugin's own
+included, and so from a member's own hooks on those events too: a fetch the
+conversation did not make is not the conversation's use of a company, and a
+briefing after it would reach no one. The module makes no other call, reads and writes no file, and
 a model's own calls pass through every hook as before.
 
 ## Eval runs
