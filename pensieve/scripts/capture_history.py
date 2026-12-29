@@ -237,7 +237,9 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
         answer = None  # The unfinished turn's latest saved reply: (place, time).
         closed = False
 
-        def add(place, kind, stamp, *, content="", truncated=False, completion=None):
+        def add(
+            place, kind, stamp, *, content="", truncated=False, completion=None, scheduled=False
+        ):
             nonlocal parent_ref
             at, index = place
             identity = f"{client}:{session}:{at}:{index}"
@@ -246,6 +248,8 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
                 capture["parent"] = parent_ref
             if completion:
                 capture["completion"] = completion
+            if scheduled:
+                capture["scheduled"] = True
             events.append(
                 {
                     "event_id": identity,
@@ -344,6 +348,7 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
                     stamp,
                     content=text,
                     truncated=truncated or item.get("truncated", False),
+                    scheduled=item.get("scheduled", False),
                 )
                 if not closed:
                     # A message the member sent after a reply is not finished by it.

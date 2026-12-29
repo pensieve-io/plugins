@@ -28,6 +28,7 @@ class EventFields(TypedDict, total=False):
     marker: dict
     context_id: int
     truncated: bool
+    scheduled: bool
 
 
 class CaptureEvent(EventFields):
@@ -666,10 +667,12 @@ def normalise(
             return [prompt(state, "", record["uuid"])]
         origin = record.get("origin")
         if isinstance(origin, dict) and origin.get("kind") == "task-notification":
-            # A background task's completion notice starts a model turn with
-            # its own hook receipt, but nobody typed it. Open the turn so the
-            # reply is attributed afresh, and keep the notice itself local.
-            return [prompt(state, "", record.get("uuid"))]
+            # Nobody typed this, but it starts a model turn with its own hook
+            # receipt, so it opens one. A background task's notice stays local;
+            # anything else is the instruction a scheduled run began with.
+            if text.lstrip().startswith("<task-notification>"):
+                return [prompt(state, "", record.get("uuid"))]
+            return [{**prompt(state, text, record.get("uuid")), "scheduled": True}]
         if (
             "permissionMode" not in record
             and "promptSource" not in record

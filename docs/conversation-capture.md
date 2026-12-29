@@ -403,10 +403,12 @@ words inside that turn, in order: it opens no turn and needs no receipt of its
 own. Only a prompt whose `origin.kind` is `human` counts, since a subagent's
 report and a background task's notice take the same shape. If an interruption
 puts the message back to run as its own turn, under the same ID, that turn
-opens without repeating it. A background task's completion
-notice (`origin.kind` of `task-notification`) is written as a user record
-nobody typed: it opens its turn, so the reply needs its own receipt, and its
-text is never captured. Claude can run Stop before its final reply reaches the
+opens without repeating it. A user record whose `origin.kind` is
+`task-notification` was typed by nobody, but opens its turn, so the reply needs
+its own receipt. When its text begins with the `<task-notification>` tag it is a
+background task's completion notice, and is never captured. Any other text is
+the instruction a scheduled run began with: it is saved as a `user` event with
+`capture.scheduled` set to true. Claude can run Stop before its final reply reaches the
 transcript and write it while the hook runs (about 0.1 s later in interactive
 sessions on Claude Code 2.1.332; in `-p` mode it was already written). When
 Stop reports a final message, the capture hook waits up to 0.75 s for the

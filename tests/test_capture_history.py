@@ -464,3 +464,23 @@ def test_a_reply_does_not_finish_a_mid_run_message_sent_after_it(job, tmp_path):
     )
     events = run("claude")
     assert [e["kind"] for e in events] == ["user", "assistant", "user"]
+
+
+def test_a_scheduled_runs_instruction_is_imported_and_a_notice_is_not(job, tmp_path):
+    _, _, _, _, run = job
+    claude(
+        tmp_path,
+        tc.claude_scheduled_opening(),
+        ended(tc.assistant("Twelve orders", "claude")),
+        tc.claude_task_notification(),
+        ended(tc.assistant("Noted", "claude")),
+    )
+    events = run("claude")
+    assert [(e["kind"], e["content"]) for e in events] == [
+        ("user", "Summarise yesterday's orders"),
+        ("assistant", "Twelve orders"),
+        ("turn_end", ""),
+        ("assistant", "Noted"),
+        ("turn_end", ""),
+    ]
+    assert [e["capture"].get("scheduled") for e in events] == [True, None, None, None, None]
