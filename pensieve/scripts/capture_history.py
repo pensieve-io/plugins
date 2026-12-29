@@ -308,7 +308,7 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
                             raise Skip
                         shared_here = shared_here or bool(marker["capture_generation"])
                     continue
-                if kind not in {"user", "assistant", "turn_end"}:
+                if kind not in {"user", "mid_run", "assistant", "turn_end"}:
                     continue
                 stamp = aware_time(record.get("timestamp"))
                 if parent and client == "codex" and (not stamp or stamp < created):
@@ -340,13 +340,14 @@ def read_session(paths, session, client, root, grant, owner, key, visited=()):
                     continue
                 identity = add(
                     (offset, index),
-                    kind,
+                    "user" if kind == "mid_run" else kind,
                     stamp,
                     content=text,
                     truncated=truncated or item.get("truncated", False),
                 )
-                if kind == "assistant" and not closed:
-                    answer = (offset, stamp)
+                if not closed:
+                    # A message the member sent after a reply is not finished by it.
+                    answer = (offset, stamp) if kind == "assistant" else None
                 if type(ordinal) is int:
                     anchors[ordinal] = identity
         finish(adapter.get("claude_end_turn"))
