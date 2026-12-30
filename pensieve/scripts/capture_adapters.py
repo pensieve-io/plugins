@@ -624,10 +624,7 @@ def normalise(
         text = visible_text(
             queued.get("prompt"), images=True, paste_ids=queued.get("imagePasteIds")
         )
-        if not text:
-            return []
-        state["mid_run_uuid"] = queued.get("source_uuid")
-        return [{"kind": "mid_run", "content": text}]
+        return [{"kind": "mid_run", "content": text}] if text else []
     if (
         record.get("isMeta") is True
         or record.get("isCompactSummary") is True
@@ -660,10 +657,6 @@ def normalise(
     ]
     if not tool_results:
         text = visible_text(content, images=True, paste_ids=record.get("imagePasteIds"))
-        if record.get("uuid") and record["uuid"] == state.get("mid_run_uuid"):
-            # An interruption can put the last message back to run as a turn of
-            # its own, under the same ID. Its words are already saved.
-            return [prompt(state, "", record["uuid"])]
         origin = record.get("origin")
         if isinstance(origin, dict) and origin.get("kind") == "task-notification":
             # A background task's completion notice starts a model turn with

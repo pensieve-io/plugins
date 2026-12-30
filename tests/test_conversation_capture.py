@@ -3737,7 +3737,7 @@ def test_only_a_members_own_mid_run_message_is_saved(tmp_path, monkeypatch, chan
     ]
 
 
-def test_a_mid_run_message_put_back_as_its_own_turn_is_saved_once(tmp_path, monkeypatch):
+def test_a_mid_run_message_put_back_as_its_own_turn_opens_that_turn(tmp_path, monkeypatch):
     path, _cfg, _state, calls, run = setup(tmp_path, monkeypatch, "claude")
     sent = mid_run()
     again = user("Also check the invoice", "claude")
@@ -3752,22 +3752,18 @@ def test_a_mid_run_message_put_back_as_its_own_turn_is_saved_once(tmp_path, monk
         again,
         hook_record("claude"),
         assistant("Checked", "claude"),
-        # The same words typed afresh are a new prompt.
-        user("Also check the invoice", "claude"),
-        hook_record("claude"),
-        assistant("Checked again", "claude"),
     )
     run()
     saved = events(calls)
+    # Saved in both places, as Claude wrote it, so neither turn can lose it.
     assert [e["content"] for e in saved] == [
         "First",
         "Working",
         "Also check the invoice",
-        "Checked",
         "Also check the invoice",
-        "Checked again",
+        "Checked",
     ]
-    assert len({e["capture"]["turn_id"] for e in saved}) == 3
+    assert len({e["capture"]["turn_id"] for e in saved}) == 2
 
 
 def test_a_mid_run_message_names_and_sends_its_images(tmp_path, monkeypatch):
