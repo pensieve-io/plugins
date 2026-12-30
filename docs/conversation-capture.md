@@ -402,8 +402,8 @@ Claude is working, and the running turn takes in, is written as a
 words inside that turn, in order: it opens no turn and needs no receipt of its
 own. Only a prompt whose `origin.kind` is `human` counts, since a subagent's
 report and a background task's notice take the same shape. If an interruption
-puts the message back to run as its own turn, under the same ID, that turn
-opens without repeating it. A user record whose `origin.kind` is
+puts the message back to run as its own turn, both places are saved, as Claude
+wrote them. A user record whose `origin.kind` is
 `task-notification` was typed by nobody, but opens its turn, so the reply needs
 its own receipt. When its text begins with the `<task-notification>` tag it is a
 background task's completion notice, and is never captured. Any other text is
