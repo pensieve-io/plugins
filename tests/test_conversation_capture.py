@@ -3658,3 +3658,159 @@ def test_session_start_can_verify_prior_exchange_without_backfill(tmp_path, monk
     append(path, user("New", client), hook_record(client), assistant("Answer", client))
     run()
     assert [event["content"] for event in events(calls)] == ["New", "Answer"]
+
+
+def mid_run(prompt="Also check the invoice", **changes):
+    """A message Claude Code took into the running turn, as it writes one."""
+    return {
+        "type": "attachment",
+        "sessionId": SESSION,
+        "isSidechain": False,
+        "uuid": str(uuid.uuid4()),
+        "timestamp": NOW,
+        "attachment": {
+            "type": "queued_command",
+            "prompt": prompt,
+            "source_uuid": str(uuid.uuid4()),
+            "commandMode": "prompt",
+            "origin": {"kind": "human"},
+            "humanTurn": True,
+            **changes,
+        },
+    }
+
+
+def test_a_message_sent_mid_run_is_saved_inside_the_running_turn(tmp_path, monkeypatch):
+    path, _cfg, state, calls, run = setup(tmp_path, monkeypatch, "claude")
+    append(
+        path,
+        user("First", "claude"),
+        hook_record("claude"),
+        assistant("Working", "claude"),
+        mid_run(),
+        # The host runs its prompt hook for this message too.
+        hook_record("claude"),
+        assistant("Both done", "claude"),
+    )
+    run()
+    saved = events(calls)
+    assert [(e["kind"], e["content"]) for e in saved] == [
+        ("user", "First"),
+        ("assistant", "Working"),
+        ("user", "Also check the invoice"),
+        ("assistant", "Both done"),
+    ]
+    assert len({e["capture"]["turn_id"] for e in saved}) == 1
+    assert [e["capture"]["parent"]["event_id"] for e in saved[1:]] == [
+        e["event_id"] for e in saved[:-1]
+    ]
+    assert pending(state) == 0
+    with sqlite3.connect(next(state.glob("*.sqlite3"))) as db:
+        assert db.execute("SELECT title FROM segments").fetchall() == [("First",)]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"origin": {"kind": "peer"}, "isMeta": True},
+        {"origin": {"kind": "task-notification"}, "commandMode": "task-notification"},
+        {"origin": {"kind": "task-notification"}},
+        {"origin": None},
+        {"commandMode": "bash"},
+    ],
+)
+def test_only_a_members_own_mid_run_message_is_saved(tmp_path, monkeypatch, changes):
+    path, _cfg, _state, calls, run = setup(tmp_path, monkeypatch, "claude")
+    append(
+        path,
+        user("First", "claude"),
+        hook_record("claude"),
+        mid_run("Not typed", **changes),
+        mid_run(),
+        assistant(client="claude"),
+    )
+    run()
+    assert [e["content"] for e in events(calls)] == [
+        "First",
+        "Also check the invoice",
+        "Visible answer",
+    ]
+
+
+def test_a_mid_run_message_put_back_as_its_own_turn_opens_that_turn(tmp_path, monkeypatch):
+    path, _cfg, _state, calls, run = setup(tmp_path, monkeypatch, "claude")
+    sent = mid_run()
+    again = user("Also check the invoice", "claude")
+    again["uuid"] = sent["attachment"]["source_uuid"]
+    append(
+        path,
+        user("First", "claude"),
+        hook_record("claude"),
+        assistant("Working", "claude"),
+        sent,
+        claude_interruption(),
+        again,
+        hook_record("claude"),
+        assistant("Checked", "claude"),
+    )
+    run()
+    saved = events(calls)
+    # Saved in both places, as Claude wrote it, so neither turn can lose it.
+    assert [e["content"] for e in saved] == [
+        "First",
+        "Working",
+        "Also check the invoice",
+        "Also check the invoice",
+        "Checked",
+    ]
+    assert len({e["capture"]["turn_id"] for e in saved}) == 2
+
+
+def test_a_mid_run_message_names_and_sends_its_images(tmp_path, monkeypatch):
+    path, _cfg, _state, calls, run = setup(tmp_path, monkeypatch, client="claude")
+    sent = []
+    monkeypatch.setattr(capture, "send_image", lambda image, *args: sent.append(image) or 200)
+    append(
+        path,
+        user("First", "claude"),
+        hook_record("claude"),
+        mid_run(
+            [{"type": "text", "text": "Use [Image #2] instead"}, claude_image()],
+            imagePasteIds=[2],
+        ),
+        assistant(client="claude"),
+    )
+    run()
+    assert events(calls)[1]["content"] == f"Use {PNG_REFERENCE} instead"
+    assert sent == [PNG]
+
+
+def test_a_mid_run_message_waits_with_a_turn_that_has_no_receipt(tmp_path, monkeypatch):
+    path, _cfg, state, calls, run = setup(tmp_path, monkeypatch, "claude")
+    # The message's own receipt cannot stand in for the one its turn missed.
+    append(path, user("First", "claude"), mid_run(), hook_record("claude"))
+    append(path, assistant(client="claude"))
+    run()
+    assert not calls and pending(state) == 0
+
+
+def test_a_mid_run_message_is_held_with_its_turn_for_the_first_company(tmp_path, monkeypatch):
+    path, _cfg, _state, calls, run = setup(tmp_path, monkeypatch, "claude")
+    append(
+        path,
+        user("First", "claude"),
+        hook_record("claude", context=None, generation=None),
+        mid_run(),
+        assistant("Early answer", "claude"),
+    )
+    run()
+    assert not calls
+    append(path, user("In a company", "claude"), hook_record("claude"), assistant(client="claude"))
+    run()
+    assert [e["content"] for e in events(calls)] == [
+        "First",
+        "Also check the invoice",
+        "Early answer",
+        "In a company",
+        "Visible answer",
+    ]

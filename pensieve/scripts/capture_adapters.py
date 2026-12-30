@@ -33,6 +33,7 @@ class EventFields(TypedDict, total=False):
 class CaptureEvent(EventFields):
     kind: Literal[
         "user",
+        "mid_run",  # Saved as `user`: a member's words that open no turn.
         "assistant",
         "tool_call",
         "tool_result",
@@ -176,12 +177,33 @@ def image_bytes(item: dict) -> bytes | None:
     return None
 
 
+def mid_run_message(record: dict) -> dict | None:
+    """The message a member sent while Claude worked and the running turn took in.
+
+    Claude writes it as an attachment, not a user record. A subagent's report
+    and a background task's notice take the same shape, so only a prompt whose
+    origin is a person counts.
+    """
+    queued = record.get("attachment") if record.get("type") == "attachment" else None
+    if (
+        isinstance(queued, dict)
+        and queued.get("type") == "queued_command"
+        and queued.get("commandMode") == "prompt"
+        and isinstance(queued.get("origin"), dict)
+        and queued["origin"].get("kind") == "human"
+    ):
+        return queued
+    return None
+
+
 def prompt_images(record: dict, client: str) -> dict[str, bytes]:
     """Each image in a prompt record by the digest its saved text names it by."""
     holder = record.get("message") if client == "claude" else record.get("payload")
     if client == "codex" and isinstance(holder, dict):
         holder = holder.get("item")
     content = holder.get("content") if isinstance(holder, dict) else None
+    if client == "claude" and (queued := mid_run_message(record)):
+        content = queued.get("prompt")
     images = {}
     for item in content if isinstance(content, list) else []:
         data = image_bytes(item) if isinstance(item, dict) else None
@@ -598,6 +620,11 @@ def normalise(
         and state.get("claude_end_turn")
     ):
         return [{"kind": "turn_end", "content": "", "completion": "completed"}]
+    if queued := mid_run_message(record):
+        text = visible_text(
+            queued.get("prompt"), images=True, paste_ids=queued.get("imagePasteIds")
+        )
+        return [{"kind": "mid_run", "content": text}] if text else []
     if (
         record.get("isMeta") is True
         or record.get("isCompactSummary") is True

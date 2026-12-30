@@ -432,3 +432,35 @@ def test_a_chat_kept_inside_a_machine_pause_stays_out(job, tmp_path, monkeypatch
     hook("Stop")
     (root / "paused.json").unlink()
     assert not run() and not run()
+
+
+def test_a_message_sent_mid_run_is_imported_inside_its_turn(job, tmp_path):
+    _, _, _, _, run = job
+    claude(
+        tmp_path,
+        tc.user("First", "claude"),
+        ended(tc.assistant("Working", "claude")),
+        tc.mid_run(),
+        ended(tc.assistant("Both done", "claude")),
+    )
+    events = run("claude")
+    assert [(e["kind"], e["content"]) for e in events] == [
+        ("user", "First"),
+        ("assistant", "Working"),
+        ("user", "Also check the invoice"),
+        ("assistant", "Both done"),
+        ("turn_end", ""),
+    ]
+    assert len({e["capture"]["turn_id"] for e in events}) == 1
+
+
+def test_a_reply_does_not_finish_a_mid_run_message_sent_after_it(job, tmp_path):
+    _, _, _, _, run = job
+    claude(
+        tmp_path,
+        tc.user("First", "claude"),
+        ended(tc.assistant("Working", "claude")),
+        tc.mid_run(),
+    )
+    events = run("claude")
+    assert [e["kind"] for e in events] == ["user", "assistant", "user"]

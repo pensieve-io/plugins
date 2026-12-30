@@ -465,7 +465,7 @@ def apply_item(
     event = {
         "event_id": identity,
         "sequence": state["sequence"],
-        "kind": item["kind"],
+        "kind": "user" if item["kind"] == "mid_run" else item["kind"],
         "content": text,
         "occurred_at": occurred_at,
         "truncated": truncated or item.get("truncated", False),
