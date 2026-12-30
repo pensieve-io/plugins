@@ -1503,6 +1503,44 @@ def test_claude_task_notification_reply_needs_its_own_receipt(tmp_path, monkeypa
     assert [e["content"] for e in events(calls)] == ["First", "Visible answer"]
 
 
+def claude_scheduled_opening(text="Summarise yesterday's orders"):
+    opening = claude_task_notification()
+    opening["message"]["content"] = text
+    del opening["origin"]["producer"]
+    return opening
+
+
+def test_a_scheduled_run_keeps_the_instruction_it_began_with(tmp_path, monkeypatch):
+    path, _cfg, state, calls, run = setup(tmp_path, monkeypatch, "claude")
+    append(
+        path,
+        claude_scheduled_opening(),
+        hook_record("claude"),
+        assistant("Twelve orders", "claude"),
+        user("And today?", "claude"),
+        hook_record("claude"),
+        assistant("Three so far", "claude"),
+    )
+    run()
+    saved = events(calls)
+    assert [(e["kind"], e["content"], e["capture"].get("scheduled")) for e in saved] == [
+        ("user", "Summarise yesterday's orders", True),
+        ("assistant", "Twelve orders", None),
+        ("user", "And today?", None),
+        ("assistant", "Three so far", None),
+    ]
+    assert saved[0]["capture"]["turn_id"] == saved[1]["capture"]["turn_id"]
+    assert pending(state) == 0
+
+
+def test_a_scheduled_instruction_that_mentions_a_notice_is_kept(tmp_path, monkeypatch):
+    path, _cfg, _state, calls, run = setup(tmp_path, monkeypatch, "claude")
+    text = "Explain what a <task-notification> is"
+    append(path, claude_scheduled_opening(text), hook_record("claude"), assistant(client="claude"))
+    run()
+    assert events(calls)[0]["content"] == text
+
+
 def test_claude_pasted_task_notification_is_still_a_prompt(tmp_path, monkeypatch):
     path, cfg, state, calls, run = setup(tmp_path, monkeypatch, "claude")
     pasted = claude_task_notification()

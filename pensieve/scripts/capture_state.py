@@ -476,6 +476,8 @@ def apply_item(
             event["capture"]["tool_call_id"] = call_id
         if name := item.get("tool_name"):
             event["capture"]["tool_name"] = name
+        if item.get("scheduled"):
+            event["capture"]["scheduled"] = True
         if item["kind"] == "turn_end":
             event["capture"]["completion"] = item["completion"]
             state["turn_closed"] = True
